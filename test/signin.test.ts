@@ -452,3 +452,20 @@ test('the log says which device or network a change was about', async (t) => {
   assert.deepEqual(said.map((e) => [e.kind, e.was ?? null, e.name]), [['renamed', before, 'Living room'], ['setLimit', null, 'Living room'], ['setWifi', null, wifi!.ssid]])
   assert.equal(said[2].ssid, 'New name')
 })
+
+test('the log keeps offline schedules, and says when the router answers again', async (t) => {
+  const { round } = await home(t)
+  await round()
+  const lines = () => db.prepare("SELECT kind, data FROM events WHERE kind LIKE 'schedule_%' OR kind LIKE 'router_%' ORDER BY id").all().map((e) => [e.kind, JSON.parse(String(e.data)).mac ?? null])
+  await post('/schedule', { mac: TV, days: '0', start: 60, stop: 120 })
+  const { id } = db.prepare('SELECT id FROM schedules').get() as { id: number }
+  await post('/schedule/toggle', { id, on: false })
+  await post('/schedule/delete', { id })
+  assert.deepEqual(lines(), [['schedule_add', TV], ['schedule_disable', TV], ['schedule_remove', TV]])
+  const devices = session.driver!.devices
+  session.driver!.devices = async () => { throw new RouterError('unreachable', 'no answer') }
+  await session.poll(); await session.poll()
+  session.driver!.devices = devices
+  await session.poll(); await session.poll()
+  assert.deepEqual(lines().slice(3).map(([kind]) => kind), ['router_error', 'router_back'])
+})

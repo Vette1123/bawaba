@@ -7,13 +7,19 @@ import { macLabel, post, refresh, useGet, type LogEvent } from '@/lib/api'
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 
-const LINE = ['internet_down', 'internet_up', 'router_error', 'reconnect', 'reboot', 'connected', 'watching', 'login_failed']
+const LINE = ['internet_down', 'internet_up', 'router_error', 'router_back', 'reconnect', 'reboot', 'connected', 'watching', 'login_failed']
 const DEVICES = ['device_joined', 'blocked', 'unblocked', 'paused', 'pause_ended', 'schedule_on', 'schedule_off', 'everyone_cut', 'everyone_restored', 'renamed']
 const FILTERS = {
   all: () => true,
   devices: (e: LogEvent) => DEVICES.includes(e.kind),
   changes: (e: LogEvent) => !DEVICES.includes(e.kind) && !LINE.includes(e.kind),
   line: (e: LogEvent) => LINE.includes(e.kind),
+}
+
+const WAY = new Map<unknown, string>([['1', '.on'], [true, '.on'], ['0', '.off'], [false, '.off']])
+/** A switch's line says which way it went. Lines written before the log kept a name still read well. */
+function wording(e: LogEvent, named: boolean, has: (key: string) => boolean) {
+  return [`e.${e.kind}${WAY.get(e.data.value ?? e.data.enabled) ?? '.none'}`, ...(named ? [] : [`e.${e.kind}.any`])].find(has) ?? `e.${e.kind}`
 }
 
 export function Log() {
@@ -44,9 +50,9 @@ export function Log() {
               <ol className="divide-y border-y">
                 {list.map((e) => {
                   const mac = e.data.mac && macLabel(String(e.data.mac))
-                  // Lines written before the log kept a name still read well.
-                  const key = !e.data.name && !mac && has(`e.${e.kind}.any`) ? `e.${e.kind}.any` : `e.${e.kind}`
-                  const data = { ...e.data, name: e.data.name || mac || t('dev.unnamed'), was: e.data.was || mac, ...(has(`ai.${e.data.tool}`) ? { tool: t(`ai.${e.data.tool}` as Key) } : {}) }
+                  const key = wording(e, !!(e.data.name || mac), has)
+                  const setting = e.kind === 'setToggle' && (has(`rt.t.${e.data.id}`) ? t(`rt.t.${e.data.id}` as Key) : e.data.id)
+                  const data = { ...e.data, name: e.data.name || setting || mac || t('dev.unnamed'), was: e.data.was || mac, ...(has(`ai.${e.data.tool}`) ? { tool: t(`ai.${e.data.tool}` as Key) } : {}) }
                   return (
                     <li key={e.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 py-2.5">
                       <time dateTime={new Date(e.at).toISOString()} className="text-muted-foreground">{date(e.at, { hour: 'numeric', minute: '2-digit' })}</time>

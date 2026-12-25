@@ -112,7 +112,7 @@ function Ports({ caps, devices }: { caps: Caps; devices: { ip: string; name: str
       {caps.has('addForward') && (
         <form onSubmit={add} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field><FieldLabel htmlFor="pn">{t('rt.ports.name')}</FieldLabel><Input id="pn" required maxLength={32} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-          <Field><FieldLabel htmlFor="pp">{t('rt.ports.port')}</FieldLabel><Input id="pp" type="number" required min={1} max={65535} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></Field>
+          <Field><FieldLabel htmlFor="pp">{t('rt.ports.port')}</FieldLabel><Input id="pp" type="number" inputMode="numeric" required min={1} max={65535} value={f.port} onChange={(e) => setF({ ...f, port: e.target.value })} /></Field>
           <Field><FieldLabel htmlFor="pi">{t('rt.ports.device')}</FieldLabel><Input id="pi" dir="ltr" required list="lan-devices" value={f.ip} onChange={(e) => setF({ ...f, ip: e.target.value.trim() })} /><datalist id="lan-devices">{devices.map((d) => <option key={d.ip} value={d.ip}>{d.name}</option>)}</datalist></Field>
           <Field><FieldLabel htmlFor="pr">{t('rt.ports.proto')}</FieldLabel><Select value={f.protocol} onValueChange={(protocol) => setF({ ...f, protocol })}><SelectTrigger id="pr" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{['TCP/UDP', 'TCP', 'UDP'].map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent></Select></Field>
           <Button type="submit" variant="secondary" className="justify-self-start" disabled={act.isPending}>{t('rt.ports.add')}</Button>

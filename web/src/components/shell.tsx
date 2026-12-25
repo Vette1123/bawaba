@@ -25,12 +25,21 @@ const NAV: [Page, LucideIcon][][] = [
   [['router', SlidersHorizontal], ['log', ScrollText], ['guide', BookOpen], ['settings', Settings2]],
 ]
 
+type Counted = 'assistant' | 'devices'
 function useCounts(snapshot: Snapshot | null): Partial<Record<Page, number>> {
   const assistant = useGet<AssistantState>('/assistant')
   return {
     assistant: assistant.data?.report?.findings.filter((f) => f.level !== 'good').length,
     devices: snapshot?.devices.filter((d) => d.isNew && (d.online || d.blockedBy.includes('door'))).length,
   }
+}
+
+/** A bare number next to "Devices" reads like a total, so it says what it counts to a screen reader and on hover. */
+function Count({ page, n, className }: { page: Page; n: number | undefined; className: string }) {
+  const { t } = useI18n()
+  if (!n) return null
+  const says = t(`nav.count.${page as Counted}`, { n })
+  return <span title={says} className={cn('rounded-sm bg-door-brass text-center font-semibold text-door', className)}><span aria-hidden>{n}</span><span className="sr-only">{says}</span></span>
 }
 
 function Nav({ route, snapshot, onGo }: { route: Page; snapshot: Snapshot | null; onGo?: () => void }) {
@@ -48,7 +57,7 @@ function Nav({ route, snapshot, onGo }: { route: Page; snapshot: Snapshot | null
               >
                 <Icon className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t(`nav.${page}`)}</span>
-                {!!counts[page] && <span className="min-w-5 rounded-sm bg-door-brass px-1.5 text-center text-xs font-semibold leading-5 text-door">{counts[page]}</span>}
+                <Count page={page} n={counts[page]} className="min-w-5 px-1.5 text-xs leading-5" />
               </a>
             </li>
           ))}
@@ -70,7 +79,7 @@ function Tabs({ state, route, snapshot }: ViewProps & { route: Page }) {
       {TABS.map(([page, Icon]) => (
         <a key={page} href={href(page)} aria-current={route === page ? 'page' : undefined} className={tab(route === page)} onClick={() => { if (route === page) scrollTo({ top: 0, behavior: 'smooth' }) }}>
           {route === page && lintel}
-          <span className="relative"><Icon className="size-5" />{!!counts[page] && <span className="absolute -end-2.5 -top-1.5 min-w-4 rounded-sm bg-door-brass px-1 text-center text-[0.65rem] font-semibold leading-4 text-door">{counts[page]}</span>}</span>
+          <span className="relative"><Icon className="size-5" /><Count page={page} n={counts[page]} className="absolute -end-2.5 -top-1.5 min-w-4 px-1 text-[0.65rem] leading-4" /></span>
           <span className="max-w-full truncate">{t(`nav.${page}`)}</span>
         </a>
       ))}

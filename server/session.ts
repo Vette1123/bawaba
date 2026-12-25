@@ -253,6 +253,7 @@ class Session {
       }
       snap.wan = (await soft(driver.wan?.())) ?? snap.wan
       this.#record(router, snap, raw)
+      if (prev?.error) logEvent(router.id, 'router_back')
     } catch (e) {
       const err = e instanceof RouterError ? e : new RouterError('unreachable', String((e as Error).message))
       snap.error = { code: err.code, message: err.message }
