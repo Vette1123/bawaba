@@ -15,6 +15,8 @@ export const SITE = 'https://bawaba.mohamedgado.com'
 const REPO = 'https://github.com/Vette1123/bawaba'
 /** The same file the app offers when it is out of date (APK in web/src/lib/api.ts). */
 const APK = `${REPO}/releases/latest/download/bawaba.apk`
+/** PLAY in web/src/lib/api.ts, which says why it is an email for now. */
+const PLAY = 'mailto:hello@mohamedgado.com?subject=Bawaba%20on%20Google%20Play&body=The%20Google%20account%20on%20my%20phone%3A%20'
 /** docs/film.mp4, from ffprobe. Change it when the film changes. */
 const FILM_LENGTH = 'PT43S'
 const OUT = '_site'
@@ -36,14 +38,14 @@ export const PAGES = {
     title: 'Control your WE router from your phone | Bawaba',
     description: 'Free Android app for home routers in Egypt (WE, Vodafone, Orange, e&): see who is on your Wi-Fi, block or slow a device, and find the fastest DNS on your line.',
     film: 'Bawaba in 43 seconds: the last 24 hours of a line, a DNS race, blocking devices, the assistant and the phone app',
-    skip: 'Skip to the text', contents: 'On this page', get: 'Download for Android', tryDemo: 'Try the demo', needs: 'Free, for Android 8 or newer.', how: 'How to install', also: 'Also on', mac: ['#on-a-mac', 'Mac'], iphone: ['#on-an-iphone-through-your-mac', 'iPhone through a Mac'], and: 'and', table: 'Supported routers', yes: /^Yes( \(\d\))?$/, share: 'social.png',
+    skip: 'Skip to the text', contents: 'On this page', get: 'Download for Android', play: 'Google Play: join the test', tryDemo: 'Try the demo', needs: 'Free, for Android 8 or newer.', how: 'How to install', also: 'Also on', mac: ['#on-a-mac', 'Mac'], iphone: ['#on-an-iphone-through-your-mac', 'iPhone through a Mac'], and: 'and', table: 'Supported routers', yes: /^Yes( \(\d\))?$/, share: 'social.png',
   },
   ar: {
     file: 'README.ar.md', policy: 'docs/privacy.ar.md', policyName: 'سياسة الخصوصية', path: '/ar/', dir: 'rtl', demo: '/demo/?lang=ar', install: '#على-موبايل-أندرويد', other: 'en', otherName: 'English',
     title: 'التحكم في راوتر وي WE من الموبايل وحظر الأجهزة | بوابة',
     description: 'تطبيق أندرويد مجاني للتحكم في راوتر البيت (وي وفودافون وأورنج وe&): اعرف مين على الواي فاي، احظر أي جهاز أو حدد سرعته، ولاقي أسرع DNS على خطك.',
     film: 'بوابة في 43 ثانية: آخر 24 ساعة على الخط، وسباق الـ DNS، وفصل الأجهزة، والمساعد، وتطبيق الموبايل',
-    skip: 'روح للكلام على طول', contents: 'في الصفحة دي', get: 'نزّل نسخة أندرويد', tryDemo: 'جرّبها الأول', needs: 'مجانًا، لأندرويد 8 أو أحدث.', how: 'طريقة التثبيت', also: 'وموجودة كمان على', mac: ['#على-الماك', 'الماك'], iphone: ['#على-الآيفون-من-خلال-الماك', 'الآيفون من خلال الماك'], and: 'و', table: 'الراوترات المدعومة', yes: /^نعم( \(\d\))?$/, share: 'social-ar.png',
+    skip: 'روح للكلام على طول', contents: 'في الصفحة دي', get: 'نزّل نسخة أندرويد', play: 'جوجل بلاي: انضم للتجربة', tryDemo: 'جرّبها الأول', needs: 'مجانًا، لأندرويد 8 أو أحدث.', how: 'طريقة التثبيت', also: 'وموجودة كمان على', mac: ['#على-الماك', 'الماك'], iphone: ['#على-الآيفون-من-خلال-الماك', 'الآيفون من خلال الماك'], and: 'و', table: 'الراوترات المدعومة', yes: /^نعم( \(\d\))?$/, share: 'social-ar.png',
   },
 } as const
 
@@ -158,6 +160,7 @@ h1{margin:0;max-width:22ch;font-size:clamp(1.875rem,1.35rem + 2.4vw,3.25rem)}
 .go{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:2rem}
 .go a{display:inline-flex;align-items:center;min-height:3rem;padding:.5rem 1.375rem;border:1px solid var(--door-line);border-radius:var(--radius);font-weight:520;text-decoration:none;transition:transform 160ms var(--ease-out),background-color 160ms ease}
 .go a:active{transform:scale(.97)}
+@media (max-width:40rem){.go a{flex:1 1 100%;justify-content:center}}
 .door .go a:first-child{background:var(--door-brass);border-color:var(--door-brass);color:oklch(.23 .035 80)}
 .needs{margin:1rem 0 0;color:var(--door-muted);font-size:.9375rem;line-height:2}
 .needs a{padding-block:.75rem}
@@ -276,7 +279,7 @@ ${json({ '@context': 'https://schema.org', '@graph': [
 ${bar(lang, '', b)}
 <div class="hero"><h1>${inline(title)}</h1>
 <p class="lead">${inline(lead)}</p>
-<div class="go"><a href="${APK}" data-steps="${p.install}">${p.get}</a><a href="${p.demo}">${p.tryDemo}</a></div>
+<div class="go"><a href="${APK}" data-steps="${p.install}">${p.get}</a><a href="${escape(PLAY)}">${p.play}</a><a href="${p.demo}">${p.tryDemo}</a></div>
 <p class="needs">${p.needs} <a href="${p.install}">${p.how}</a>. ${p.also} <a href="${p.mac[0]}">${p.mac[1]}</a> ${p.and}${lang === 'ar' ? '' : ' '}<a href="${p.iphone[0]}">${p.iphone[1]}</a>.</p></div>
 </div>
 </header>

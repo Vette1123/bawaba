@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import { PAGES, page, policy, sitemap, SITE, tokens, webpSize, type Lang } from '../scripts/site.ts'
 
 // Read, not imported: api.ts only loads in a browser.
-const APK = readFileSync('web/src/lib/api.ts', 'utf8').match(/export const APK = '([^']+)'/)![1]
+const link = (name: string) => readFileSync('web/src/lib/api.ts', 'utf8').match(new RegExp(`export const ${name} = '([^']+)'`))![1]!
+const APK = link('APK'), PLAY = link('PLAY')
 
 const build = {
   style: '', mark: '', fonts: { arabic: '/a.woff2', latin: '/l.woff2' }, filmDate: '2026-12-01T00:00:00Z',
@@ -24,6 +25,7 @@ for (const lang of ['en', 'ar'] as const) {
   test(`${lang}: the download is the file the app itself offers, and the page points at its other language`, () => {
     const out = html(lang)
     assert.ok(out.includes(`<a href="${APK}" data-steps=`))
+    assert.ok(out.includes(`<a href="${PLAY.replaceAll('&', '&amp;')}">`), 'the Google Play button, the same as in the demo')
     assert.ok(out.includes(`<link rel="canonical" href="${SITE}${PAGES[lang].path}">`))
     for (const l of ['en', 'ar'] as const) assert.ok(out.includes(`hreflang="${l}" href="${SITE}${PAGES[l].path}"`))
     assert.ok(out.includes(`<html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">`))

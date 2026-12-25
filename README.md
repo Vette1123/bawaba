@@ -64,6 +64,8 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 
 It needs Android 8 or newer. There is no account to make and no computer involved. If a Samsung phone says Auto Blocker stopped the install, turn Auto Blocker off in Settings, under Security and privacy, install Bawaba, and turn it on again. When a new version is out, the app tells you.
 
+On Google Play, Bawaba is in a closed test. To join, send the Google account your phone uses to [hello@mohamedgado.com](mailto:hello@mohamedgado.com?subject=Bawaba%20on%20Google%20Play).
+
 Pauses, schedules and alerts keep working with the app closed, while the phone is at home on the Wi-Fi. If you force stop Bawaba in Android's settings, they wait until you open it.
 
 ![Bawaba on a phone: the overview, devices in Arabic, and the controls for one device](docs/phones.webp)
