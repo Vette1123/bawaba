@@ -123,6 +123,11 @@ const server = http.createServer(answer(false))
 if (import.meta.main) {
   prune()
   setInterval(prune, 86_400_000).unref()
+  server.once('error', (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EADDRINUSE') throw e
+    console.error(`Port ${PORT} is taken. Bawaba may already be running: open http://localhost:${PORT}. To use another port: PORT=4500 pnpm start`)
+    process.exit(1)
+  })
   server.listen(PORT, '127.0.0.1', () => console.log(`Bawaba → http://localhost:${PORT}`))
   startNative(PORT + 1, `http://localhost:${PORT}`)
   startPhone(answer(true))
