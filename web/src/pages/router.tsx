@@ -11,6 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { call, DEMO, refresh, useCall, type LanSettings, type PortForward, type Toggle } from '@/lib/api'
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
+import { AWAY } from '@/lib/pwa'
 
 type Caps = { has: (c: string) => boolean }
 
@@ -176,7 +177,7 @@ export function Router({ state, snapshot: s }: ViewProps) {
         {caps.has('forwards') && <Ports caps={caps} devices={s.devices.filter((d) => d.ip)} />}
         {caps.has('blockedSites') && <Sites canSet={caps.has('setSiteBlocked')} />}
       </div>
-      {caps.has('native') && !DEMO && (
+      {caps.has('native') && !DEMO && !AWAY && (
         <Section
           title={t('rt.native')} hint={t('rt.native.hint')}
           actions={<><Button variant="secondary" onClick={() => setNative(!native)}>{t(native ? 'hide' : 'rt.native.open')}</Button><Button variant="ghost" asChild><a href={url} target="_blank" rel="noreferrer"><ExternalLink />{t('rt.native.tab')}</a></Button></>}

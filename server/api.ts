@@ -57,7 +57,7 @@ export const api: Record<string, Handler> = {
   'POST /device/extra-time': (a) => extraTime(mac(a), int(a.minutes, 'Minutes', 5, 1440)),
   'POST /device/group': (a) => { db.prepare('UPDATE devices SET grp = ? WHERE router = ? AND mac = ?').run(str(a.group, 'Group', 30).trim() || null, id(), mac(a)); return session.poll() },
   'POST /device/priority': (a) => (a.mac ? setPriority(mac(a), int(a.mbps, 'Speed', 1, 1000), int(a.minutes, 'Minutes', 5, 1440)) : setPriority(null)),
-  'POST /door': (a) => setDoor(a.mode === 'ask' || a.mode === 'open' ? a.mode : bad('Unknown door setting.')),
+  'POST /door': (a) => setDoor(a.mode === 'ask' || a.mode === 'open' ? a.mode : bad('Choose "ask" or "open".')),
   'POST /device/everyone': (a) => cutEveryone(bool(a.on, 'on')),
   'POST /device/rename': (a) => {
     const m = mac(a), name = str(a.name, 'Name', 40).trim()

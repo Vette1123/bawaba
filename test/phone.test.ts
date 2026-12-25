@@ -22,6 +22,21 @@ test('a pairing code works once, expires, and dies after five wrong tries', () =
   assert.throws(() => phone.pair(next, 'x'), /wrong or too old/)
 })
 
+test('the installed app takes over the phone it was added from, once', () => {
+  const token = phone.pair(phone.newCode().code, 'x')
+  const cookie = (t: string) => ({ headers: { cookie: `bawaba=${t}` }, socket: { remoteAddress: '192.168.1.9' } }) as never
+  const id = phone.whoIs(cookie(token))!.phone!
+  const { key } = phone.newMove(id)
+  const app = phone.move(key)
+  assert.equal(phone.whoIs(cookie(app))?.phone, id)
+  assert.equal(phone.whoIs(cookie(token)), null, 'Safari no longer has access')
+  assert.throws(() => phone.move(key), /wrong or too old/)
+  assert.throws(() => phone.move(phone.newMove(id, Date.now() - 90_000_000).key), /wrong or too old/)
+  const late = phone.newMove(id).key
+  phone.unpair(id)
+  assert.throws(() => phone.move(late), /wrong or too old/, 'an unpaired phone cannot come back')
+})
+
 test('only home addresses reach the phone port', () => {
   for (const ip of ['192.168.1.7', '10.0.0.2', '172.20.1.1', '127.0.0.1', 'fe80::1', 'fd00::2']) assert.ok(phone.isHomeAddress(ip), ip)
   for (const ip of ['8.8.8.8', '172.32.0.1', '100.64.0.1', '2001:db8::1', '']) assert.equal(phone.isHomeAddress(ip), false, ip)
@@ -44,11 +59,17 @@ test('over real HTTPS: strangers get nothing, a paired phone gets in, an unpaire
   const paired = await ask('POST', '/api/pair', {}, { code: phone.newCode().code, name: 'Test phone' })
   const set = String(paired.headers['set-cookie'])
   assert.match(set, /HttpOnly; Secure; SameSite=Strict/)
-  const cookie = set.split(';')[0]!
+  let cookie = set.split(';')[0]!
   const state = await ask('GET', '/api/state', { cookie })
   assert.equal(state.status, 200)
   assert.deepEqual([JSON.parse(state.body).nativeKey, JSON.parse(state.body).locked], ['', false])
   for (const [m, p] of [['POST', '/api/phone/code'], ['GET', '/api/phone'], ['POST', '/api/settings/app-lock']] as const) assert.equal((await ask(m, p, { cookie }, m === 'POST' ? {} : undefined)).status, 403, p)
+  assert.equal((await ask('GET', '/manifest.webmanifest')).body.includes('?app='), false, 'a stranger gets no key')
+  const key = JSON.parse((await ask('GET', '/manifest.webmanifest', { cookie })).body).start_url.split('app=')[1]
+  const moved = await ask('POST', '/api/pair', {}, { app: key })
+  assert.equal(moved.status, 200)
+  assert.equal((await ask('GET', '/api/state', { cookie })).status, 401, 'the pairing moved')
+  cookie = String(moved.headers['set-cookie']).split(';')[0]!
   assert.equal((await ask('POST', '/api/refresh', { cookie, 'sec-fetch-site': 'cross-site' })).status, 403)
   assert.equal((await ask('POST', '/api/phone/forget', { cookie }, {})).status, 200)
   assert.equal((await ask('GET', '/api/state', { cookie })).status, 401)

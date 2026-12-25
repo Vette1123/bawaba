@@ -19,9 +19,9 @@ const HOME: Seed[] = [
   ['Studio MacBook', 'studio-macbook', '5', -48, 212, { isSelf: true }],
   ['Living room TV', 'BRAVIA-4K', 'lan', undefined, 96],
   ['Nour’s iPhone', 'iPhone', '5', -57, 341, { randomMac: true }],
-  ['', 'Galaxy-A55', '2.4', -71, 6, { isNew: true, randomMac: true }],
-  ['Kids’ iPad', 'iPad', '5', -63, 0, { online: true, blockedBy: ['pause'], blocked: true, pausedUntil: start + 42 * MIN }],
-  ['PlayStation 5', 'PS5-918', '5', -60, 58, { limitDownMbps: 20 }],
+  ['', 'Galaxy-A55', '2.4', -71, 6, { isNew: true, randomMac: true, blocked: true, blockedBy: ['door'] }],
+  ['Kids’ iPad', 'iPad', '5', -63, 0, { online: true, blockedBy: ['pause'], blocked: true, pausedUntil: start + 42 * MIN, group: 'Kids', allowance: { minutes: 120, used: 78 } }],
+  ['PlayStation 5', 'PS5-918', '5', -60, 58, { limitDownMbps: 25, group: 'Kids' }],
   ['Front door camera', 'ezviz-cam', '2.4', -78, 8640],
   ['Printer', 'EPSON-L3250', '2.4', -66, 2100],
   ['Work laptop', 'thinkpad-x1', '5', undefined, 0, { online: false, lastSeen: start - 9 * HOUR }],
@@ -31,24 +31,26 @@ const UGLY: Seed[] = [
   ['Mohamed-Abdelrahman-Elsayed-Family-Living-Room-Smart-Television-4K-HDR-2026-Edition', 'x', '5', -30, 999_999, { isSelf: true }],
   ['VeryLongUnbreakableDeviceNameWithoutAnySpacesAtAll_0123456789_abcdefghij', '', '2.4', -99, 1, { isNew: true, randomMac: true }],
   ['X', 'X', 'unknown', -1, 0],
-  ['', '', 'unknown', undefined, 0, { ip: '' }],
-  ['تليفون ماما القديم اللي في أوضة النوم الكبيرة جنب الشباك', 'phone', '2.4', -88, 77, { blocked: true, blockedBy: ['schedule'] }],
-  ['👨‍👩‍👧‍👦🏠📺', 'emoji', 'lan', undefined, 4, { isNew: true }],
+  ['', '', 'unknown', undefined, 0, { ip: '', group: 'Every_device_that_belongs_to_the_neighbours', allowance: { minutes: 1440, used: 1439 }, limitDownMbps: 999.5 }],
+  ['تليفون ماما القديم اللي في أوضة النوم الكبيرة جنب الشباك', 'phone', '2.4', -88, 77, { blocked: true, blockedBy: ['schedule'], group: 'الأولاد' }],
+  ['👨‍👩‍👧‍👦🏠📺', 'emoji', 'lan', undefined, 4, { isNew: true, blocked: true, blockedBy: ['door'] }],
   ['<script>alert(1)</script>', '"><img src=x>', '5', -70, 3, { blocked: true, blockedBy: ['everyone', 'manual'] }],
   ...Array.from({ length: 48 }, (_, i): Seed => [`Device ${i + 1}`, `host-${i}`, i % 2 ? '5' : '2.4', -45 - i, i * 37, { isNew: i % 9 === 0 }]),
 ]
 let devices: DeviceView[] = (WORST ? UGLY : HOME).map(([name, hostname, band, rssiDbm, mins, extra], i) => ({
   mac: mac(i + 16, extra?.randomMac), ip: `192.168.1.${i + 2}`, hostname, name: name || hostname, band, online: true, blocked: false, rssiDbm, linkMbps: band === 'lan' ? 1000 : band === '5' ? 780 : 144,
-  connectedSec: mins * 60, isSelf: false, randomMac: false, isNew: false, pausedUntil: null, blockedBy: [], firstSeen: start - (30 + i * 11) * DAY, lastSeen: start, ...extra,
+  connectedSec: mins * 60, isSelf: false, randomMac: false, isNew: false, pausedUntil: null, blockedBy: [], group: null, allowance: null, firstSeen: start - (30 + i * 11) * DAY, lastSeen: start, ...extra,
 }))
 
 const caps = ['line', 'wan', 'wifi', 'setWifi', 'lan', 'setLan', 'setBlocked', 'setLimit', 'blockedSites', 'setSiteBlocked', 'forwards', 'addForward', 'removeForward', 'toggles', 'setToggle', 'changePassword', 'reconnect', 'reboot']
 let ticks = 0
+let door: Snapshot['door'] = 'ask'
+let first: Snapshot['priority'] = WORST ? { mac: mac(16), mbps: 1, until: start + 23.9 * HOUR } : null
 const snapshot = (): Snapshot => {
   const n = ticks++
   const wave = 14 + 9 * Math.sin(n / 5) + 7 * noise(n)
   return {
-    at: Date.now(), router: { id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase-on-the-second-floor' : null }, capabilities: caps,
+    at: Date.now(), router: { id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase-on-the-second-floor' : null }, capabilities: caps, door, priority: first,
     info: { vendor: 'Huawei', model: 'DN8245V-56', firmware: 'V5R021 (demo)', serial: 'DEMO0000', uptimeSec: WORST ? 40_000_000 : 11 * 86_400 + 18_000, cpuPct: 12, memPct: WORST ? 99 : 58, temperatureC: WORST ? 88 : 47 },
     devices, line: { kind: 'dsl', up: true, mode: 'VDSL2', downKbps: WORST ? 999_999 : 70_400, upKbps: 7_900, snrDownDb: WORST ? 2.1 : 9.4, snrUpDb: 8.2, attenuationDownDb: 14.5, crcDown: 12 },
     wan: { connected: true, type: 'PPPoE', ip: '203.0.113.24', rxBps: wave * 1e6 * (WORST ? 60 : 1), txBps: (1.4 + 1.1 * noise(n + 50)) * 1e6 },
@@ -119,7 +121,7 @@ let checkedAt = start - 3 * HOUR
 const report = () => ({ at: checkedAt, score: score(findings), findings, dns: results })
 
 const app: AppState = {
-  locked: q.get('screen') === 'lock', active: q.get('screen') === 'connect' ? null : 'demo', gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [{ id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, username: 'admin', last_used: start - HOUR }],
+  phone: null, locked: q.get('screen') === 'lock', active: q.get('screen') === 'connect' ? null : 'demo', gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [{ id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, username: 'admin', last_used: start - HOUR }],
   supported: [{ id: 'huawei-ont', models: ['DN8245V-56'] }],
   settings: { notifications: true, appLock: false, goal: 'fast', autopilot: { on: true, dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], onboarded: q.get('screen') !== 'onboarding', ai: 'read', root: '~/bawaba' },
 }
@@ -145,6 +147,7 @@ const scan: Scan = {
   best5: [{ channel: 36, neighbors: 2, load: 38 }, { channel: 149, neighbors: 3, load: 70 }, { channel: 100, neighbors: 4, load: 81 }, { channel: 52, neighbors: 6, load: 122 }],
 }
 
+let phoneAccess = true
 let push: ((type: never, data: never) => void) | null = null
 const send = (type: string, data: unknown) => push?.(type as never, data as never)
 const edit = (m: string, p: Partial<DeviceView>) => { devices = devices.map((d) => (d.mac === m ? { ...d, ...p } : d)); send('snapshot', snapshot()) }
@@ -158,7 +161,7 @@ const calls: Record<string, (a: Body) => unknown> = {
   wifi: () => wifi, lan: () => lan, toggles: () => toggles, forwards: () => forwards, blockedSites: () => sites,
   setWifi: (a) => { wifi = wifi.map((w) => (w.id === a.id ? { ...w, ...(a.patch as object) } : w)) },
   setLan: (a) => { lan = { ...lan, ...(a as object) }; drop('dns') },
-  setLimit: (a) => edit(a.mac, { limitDownMbps: a.downMbps }),
+  setLimit: (a) => edit(a.mac, { limitDownMbps: a.downMbps, limitUpMbps: a.upMbps }),
   setToggle: (a) => { toggles = toggles.map((x) => (x.id === a.id ? { ...x, value: a.value } : x)) },
   setSiteBlocked: (a) => { sites = a.blocked ? [...sites, a.site] : sites.filter((s) => s !== a.site) },
   addForward: (a) => { forwards = [...forwards, { externalEnd: a.externalStart, enabled: true, ...(a as object), id: String(Date.now()) } as unknown as PortForward] },
@@ -166,7 +169,7 @@ const calls: Record<string, (a: Body) => unknown> = {
 }
 
 const routes: Record<string, (b: Body, p: URLSearchParams) => unknown> = {
-  'GET /state': () => ({ ...app, settings: { ...app.settings } }),
+  'GET /state': () => { if (q.get('screen') === 'pair') throw new ApiError('unpaired', ''); return { ...app, settings: { ...app.settings } } },
   'POST /identify': () => wait(500).then(() => ({ family: 'huawei-ont', model: 'DN8245V-56' })),
   'POST /connect': () => { throw new ApiError('bad_credentials', '', { attemptsLeft: 2 }) },
   'POST /connect-saved': () => { app.active = 'demo' },
@@ -175,9 +178,18 @@ const routes: Record<string, (b: Body, p: URLSearchParams) => unknown> = {
   'POST /call': async (b) => { await wait(350); const f = calls[b.method as string]; if (f && /^(set|add|remove)/.test(b.method)) log(b.method, { ...(b.args as object) }); return f?.((b.args ?? {}) as Body) ?? { ok: true } },
   'POST /device/block': (b) => { log(b.on ? 'blocked' : 'unblocked', { name: nameOf(b.mac) }); edit(b.mac, { blocked: !!b.on, blockedBy: b.on ? ['manual'] : [], pausedUntil: null }) },
   'POST /device/pause': (b) => { log('paused', { name: nameOf(b.mac), minutes: b.minutes }); edit(b.mac, { blocked: true, blockedBy: ['pause'], pausedUntil: Date.now() + Number(b.minutes) * MIN }) },
+  'POST /device/kick': (b) => { log('kicked', { name: nameOf(b.mac) }); edit(b.mac, { blocked: true, blockedBy: ['kick'], pausedUntil: null }); setTimeout(() => edit(b.mac, { blocked: false, blockedBy: [] }), MIN) },
+  'POST /device/group': (b) => edit(b.mac, { group: b.group || null }),
+  'POST /device/allowance': (b) => edit(b.mac, { allowance: b.minutes ? { minutes: b.minutes, used: 42 } : null }),
+  'POST /device/extra-time': (b) => { const a = devices.find((d) => d.mac === b.mac)?.allowance; if (a) edit(b.mac, { allowance: { ...a, minutes: a.minutes + b.minutes } }) },
+  'POST /device/priority': (b) => { first = b.mac ? { mac: b.mac, mbps: b.mbps, until: Date.now() + b.minutes * MIN } : null; send('snapshot', snapshot()) },
+  'POST /door': (b) => { door = b.mode; send('snapshot', snapshot()) },
+  'GET /phone': () => ({ on: phoneAccess, name: 'https://studio-macbook.local:4457', ip: 'https://192.168.1.2:4457', tail: null, port: 4455, phones: [{ id: 1, name: WORST ? 'Mohamed-Abdelrahman-Elsayed-iPhone-17-Pro-Max' : 'Nour’s iPhone', paired: start - DAY, last_seen: start - 2 * MIN }] }),
+  'POST /phone': (b, p) => { phoneAccess = !!b.on; return routes['GET /phone']!(b, p) },
+  'POST /phone/code': () => ({ code: 'DEMX4K7P', until: Date.now() + 10 * MIN }),
   'POST /device/everyone': (b) => { devices = devices.map((d) => (d.isSelf ? d : { ...d, blocked: !!b.on, blockedBy: b.on ? ['everyone'] : [] })); log(b.on ? 'everyone_cut' : 'everyone_restored'); send('snapshot', snapshot()) },
   'POST /device/rename': (b) => edit(b.mac, { name: b.name || nameOf(b.mac), isNew: false }),
-  'POST /device/seen': () => { devices = devices.map((d) => ({ ...d, isNew: false })); send('snapshot', snapshot()) },
+  'POST /device/seen': (b) => { devices = devices.map((d) => (b.mac && d.mac !== b.mac ? d : { ...d, isNew: false, blockedBy: d.blockedBy.filter((x) => x !== 'door'), blocked: d.blockedBy.some((x) => x !== 'door') })); send('snapshot', snapshot()) },
   'GET /schedules': () => schedules,
   'POST /schedule': (b) => { schedules = [...schedules, { ...(b as object), id: Date.now(), enabled: 1 } as unknown as Schedule] },
   'POST /schedule/toggle': (b) => { schedules = schedules.map((s) => (s.id === b.id ? { ...s, enabled: Number(!!b.on) } : s)) },

@@ -1,8 +1,32 @@
 {
   "name": "bawaba",
   "version": "0.1.0",
+  "description": "Control panel for WE (Telecom Egypt) home routers: block, pause and limit devices, find the fastest DNS on your line, fix slow Wi-Fi, use it from your phone, and let Claude debug it over MCP.",
+  "license": "MIT",
+  "author": "Mohamed Gado (https://www.mohamedgado.com)",
+  "homepage": "https://vette1123.github.io/bawaba/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Vette1123/bawaba.git"
+  },
+  "keywords": [
+    "router",
+    "router-manager",
+    "huawei",
+    "zte",
+    "telecom-egypt",
+    "we-egypt",
+    "dns",
+    "mcp",
+    "pwa",
+    "parental-controls"
+  ],
   "private": true,
   "type": "module",
+  "bin": {
+    "bawaba": "server/cli.ts"
+  },
+  "packageManager": "pnpm@12.16.1",
   "engines": {
     "node": ">=24"
   },

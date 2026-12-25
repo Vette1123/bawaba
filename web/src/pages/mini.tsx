@@ -41,6 +41,7 @@ export function useFloat() {
     for (const n of document.head.querySelectorAll('style, link[rel="stylesheet"]')) w.document.head.append(n.cloneNode(true))
     w.document.documentElement.className = document.documentElement.className
     w.document.documentElement.dir = document.documentElement.dir
+    w.document.body.className = 'bg-background'
     const root = createRoot(w.document.body)
     root.render(<I18nProvider><QueryClientProvider client={queryClient}><Mini /></QueryClientProvider></I18nProvider>)
     w.addEventListener('pagehide', () => root.unmount())

@@ -1,5 +1,6 @@
 import { useTheme } from 'next-themes'
 import { Confirm, CopyButton, Page, Section, useAct } from '@/components/bits'
+import { PairPhones, ThisApp } from '@/components/phone'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -7,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { get, post, refresh } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { AWAY } from '@/lib/pwa'
 import type { Lang } from '@/lib/say'
 
 function Snippet({ label, code }: { label: string; code: string }) {
@@ -54,19 +56,22 @@ export function Settings({ state }: ViewProps) {
               <FieldContent><FieldLabel htmlFor="nt">{t('set.notify')}</FieldLabel></FieldContent>
               <Switch id="nt" checked={s.notifications} onCheckedChange={(notifications) => save.mutate({ notifications })} />
             </Field>
-            <Field orientation="horizontal" className="py-3">
+            {!AWAY && <Field orientation="horizontal" className="py-3">
               <FieldContent><FieldLabel htmlFor="lk">{t('set.lock')}</FieldLabel><FieldDescription>{t('set.lock.hint')}</FieldDescription></FieldContent>
               {s.appLock && <Button variant="ghost" size="sm" onClick={() => lockNow.mutate()}>{t('set.lock.now')}</Button>}
               <Switch id="lk" checked={s.appLock} disabled={lock.isPending} onCheckedChange={(on) => lock.mutate(on)} />
-            </Field>
+            </Field>}
           </div>
         </Section>
+
+        {!AWAY && <PairPhones />}
+        <ThisApp />
 
         <Section title={t('set.ai')} hint={t('set.ai.hint')} className="lg:col-span-2">
           <ToggleGroup type="single" variant="outline" className="flex-wrap" aria-label={t('set.ai')} value={s.ai} onValueChange={(ai) => ai && save.mutate({ ai })}>
             {(['off', 'read', 'full'] as const).map((v) => <ToggleGroupItem key={v} value={v}>{t(`set.ai.${v}`)}</ToggleGroupItem>)}
           </ToggleGroup>
-          {s.ai !== 'off' && (
+          {s.ai !== 'off' && !AWAY && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <Snippet label={t('set.ai.claude')} code={`claude mcp add bawaba -- node "${cli}" mcp`} />
               <Snippet label={t('set.ai.json')} code={JSON.stringify({ mcpServers: { bawaba: { command: 'node', args: [cli, 'mcp'] } } }, null, 2)} />

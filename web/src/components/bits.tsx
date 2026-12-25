@@ -8,10 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { ApiError } from '@/lib/api'
 import { useI18n, type I18n } from '@/lib/i18n'
+import { AWAY } from '@/lib/pwa'
 
 export const errorText = (e: unknown, { t, has }: Pick<I18n, 't' | 'has'>) => {
   const { code, message } = e as ApiError
-  if (code === 'app_down') return t('app.offline')
+  if (code === 'app_down') return t(AWAY ? 'app.unreachable' : 'app.offline')
   const key = `error.${code}`
   return has(key) ? t(key) : message
 }

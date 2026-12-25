@@ -43,6 +43,23 @@ export function pair(code: string, name: string, now = Date.now()): string {
   logEvent(session.router?.id ?? null, 'phone_paired', { name })
   return token
 }
+/** An iPhone gives the installed app its own empty cookies. Safari hands its place over with a key that works once. */
+const moves = new Map<string, { id: number; until: number }>()
+export function newMove(id: number, now = Date.now()) {
+  for (const [k, m] of moves) if (m.until < now) moves.delete(k)
+  const key = randomBytes(16).toString('hex')
+  moves.set(sha(key), { id, until: now + 86_400_000 })
+  return { key }
+}
+export function move(key: string, now = Date.now()): string {
+  const m = moves.get(sha(key))
+  moves.delete(sha(key))
+  const token = randomBytes(32).toString('hex')
+  if (!m || m.until < now || !db.prepare('UPDATE phones SET hash = ?, last_seen = ? WHERE id = ?').run(sha(token), now, m.id).changes) {
+    throw new RouterError('bad_code', 'That code is wrong or too old. Get a new one on the Mac.')
+  }
+  return token
+}
 export function unpair(id: number) {
   db.prepare('DELETE FROM pushes WHERE phone = ?').run(id)
   db.prepare('DELETE FROM phones WHERE id = ?').run(id)

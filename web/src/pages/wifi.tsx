@@ -15,6 +15,7 @@ import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { call, post, refresh, useCall, useGet, type Scan, type Signal, type WifiNetwork } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { AWAY } from '@/lib/pwa'
 
 /** The format phone cameras read to join a network. */
 const joinCode = (ssid: string, password: string | undefined, hidden: boolean | undefined) => {
@@ -142,11 +143,11 @@ function Walk() {
   const pos = (rssi: number) => Math.max(0, Math.min(100, ((rssi + 90) / 60) * 100))
   const level = s ? signalLevel(s.rssi) : null
   return (
-    <Section title={t('wifi.walk')} hint={t('wifi.walk.hint')} actions={<Button variant={on ? 'outline' : 'secondary'} onClick={() => { if (!on) setRange(null); setOn(!on) }}>{t(on ? 'wifi.walk.stop' : 'wifi.walk.start')}</Button>}>
-      {on && s === null && <p className="text-muted-foreground">{t('wifi.walk.none')}</p>}
+    <Section title={t('wifi.walk')} hint={t(AWAY ? 'wifi.walk.hint.phone' : 'wifi.walk.hint')} actions={<Button variant={on ? 'outline' : 'secondary'} onClick={() => { if (!on) setRange(null); setOn(!on) }}>{t(on ? 'wifi.walk.stop' : 'wifi.walk.start')}</Button>}>
+      {on && s === null && <p className="text-muted-foreground">{t(AWAY ? 'wifi.walk.none.phone' : 'wifi.walk.none')}</p>}
       {s && level && range && (
         <div className="flex flex-col gap-3" aria-live="polite">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-6"><strong className={cn('text-xl', level === 'weak' ? 'text-warn' : 'text-good')}>{t(`wifi.q.${level}`)}</strong><span><span className="ltr">{s.rssi} dBm</span>, {s.quality}%, {s.band} GHz, {mbps(s.linkMbps * 1e6)}</span></p>
+          <p className="flex flex-wrap items-baseline justify-between gap-x-6"><strong className={cn('text-xl', level === 'weak' ? 'text-warn' : 'text-good')}>{t(`wifi.q.${level}`)}</strong><span><span className="ltr">{s.rssi} dBm</span>, {s.quality}%, {s.band} GHz{s.linkMbps ? `, ${mbps(s.linkMbps * 1e6)}` : ''}</span></p>
           <div className="relative h-5 bg-secondary">
             <div className="absolute inset-y-0 bg-brass-soft" style={{ insetInlineStart: `${pos(range.min)}%`, width: `${pos(range.max) - pos(range.min)}%` }} />
             <div className={cn('h-full transition-[width] duration-250 ease-out', level === 'weak' ? 'bg-warn' : 'bg-good')} style={{ width: `${pos(s.rssi)}%` }} />

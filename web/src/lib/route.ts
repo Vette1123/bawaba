@@ -4,8 +4,9 @@ export const PAGES = ['home', 'assistant', 'devices', 'dns', 'wifi', 'usage', 't
 export type Page = (typeof PAGES)[number]
 type Route = Page | 'mini'
 
+const parts = () => location.hash.replace(/^#\/?/, '').split('/')
 const read = (): Route => {
-  const p = location.hash.replace(/^#\/?/, '') as Route
+  const p = parts()[0] as Route
   return p === 'mini' || PAGES.includes(p as Page) ? p : 'home'
 }
 const listen = (cb: () => void) => {
@@ -15,3 +16,8 @@ const listen = (cb: () => void) => {
 export const useRoute = () => useSyncExternalStore(listen, read)
 export const href = (p: Route) => `#/${p}`
 export const go = (p: Route) => { location.hash = href(p) }
+/** What is open on top of a page, as in `#/devices/AA:BB`. In the address, so the phone's back gesture closes it. */
+export const useDetail = () => useSyncExternalStore(listen, () => parts()[1] || null)
+let pushed = false
+export const openDetail = (p: Page, id: string) => { pushed = true; location.hash = `${href(p)}/${id}` }
+export const closeDetail = (p: Page) => { if (pushed) history.back(); else location.replace(href(p)); pushed = false }

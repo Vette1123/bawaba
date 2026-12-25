@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { api, MAC_ONLY, OPEN_WHILE_LOCKED } from './api.ts'
@@ -6,7 +6,7 @@ import { appLock } from './applock.ts'
 import { prune } from './db.ts'
 import { RouterError } from './drivers/types.ts'
 import { startNative } from './native.ts'
-import { CA_FILE, COOKIE, pair, phoneHosts, startPhone, tailName, track, whoIs, type Caller } from './phone.ts'
+import { CA_FILE, COOKIE, move, newMove, pair, phoneHosts, startPhone, tailName, track, whoIs, type Caller } from './phone.ts'
 import { savedRouters, session, subscribe } from './session.ts'
 
 const PORT = Number(process.env.PORT ?? 4455)
@@ -18,9 +18,13 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
  * This process holds the router password, so any web page the user visits is a potential attacker:
  * the Host check stops DNS rebinding, the Origin/Sec-Fetch checks stop cross-site requests.
  */
-export function trusted(req: Pick<IncomingMessage, 'headers' | 'method'>, hosts: Set<string>): boolean {
+export function trusted(req: Pick<IncomingMessage, 'headers' | 'method'> & { url?: string }, hosts: Set<string>): boolean {
   if (!hosts.has(req.headers.host ?? '')) return false
   const site = req.headers['sec-fetch-site']
+  // Opening the page itself is harmless from anywhere: it holds no data and cannot be framed.
+  // Safari calls it cross-site right after its certificate warning, so refusing would lock out every new iPhone.
+  const opening = req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' && req.headers['sec-fetch-dest'] === 'document' && !!req.url && !req.url.includes('/api/')
+  if (opening) return true
   if (site && site !== 'same-origin' && site !== 'none') return false
   const origin = req.headers.origin
   if (origin && !hosts.has(origin.replace(/^https?:\/\//, ''))) return false
@@ -66,6 +70,12 @@ export const answer = (lan: boolean) => async (req: IncomingMessage, res: Server
   const away = lan || vpn
   if (!trusted(req, lan ? phoneHosts() : vpn ? new Set([tailName!]) : HOSTS)) return send(res, 403, { error: { code: 'forbidden', message: 'Cross-site request refused.' } })
   if (url.pathname === '/bawaba-ca.crt' && existsSync(CA_FILE)) return void createReadStream(CA_FILE).pipe(res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="bawaba-ca.crt"' }))
+  // iPhones read this when the page loads. Android shares its cookies with the installed app and needs no key.
+  const mover = away && url.pathname === '/manifest.webmanifest' && !/android/i.test(req.headers['user-agent'] ?? '') && whoIs(req)?.phone
+  if (mover) {
+    const manifest = { ...JSON.parse(readFileSync(join(DIST, 'manifest.webmanifest'), 'utf8')), start_url: `./?app=${newMove(mover).key}` }
+    return void res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-store' }).end(JSON.stringify(manifest))
+  }
   if (!url.pathname.startsWith('/api/')) return serveFile(res, url.pathname)
   const route = `${req.method} ${url.pathname.slice(4)}`
   let who: Caller = {}
@@ -73,7 +83,7 @@ export const answer = (lan: boolean) => async (req: IncomingMessage, res: Server
     if (route === 'POST /pair') {
       try {
         const b = await readJson(req)
-        res.setHeader('Set-Cookie', `${COOKIE}=${pair(String(b.code ?? ''), String(b.name ?? ''))}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict`)
+        res.setHeader('Set-Cookie', `${COOKIE}=${b.app ? move(String(b.app)) : pair(String(b.code ?? ''), String(b.name ?? ''))}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict`)
         return send(res, 200, { ok: true })
       } catch (e) { return send(res, 400, { error: { code: e instanceof RouterError ? e.code : 'invalid', message: (e as Error).message } }) }
     }

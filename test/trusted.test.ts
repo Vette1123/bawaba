@@ -33,3 +33,14 @@ test('same-origin reads and writes pass', () => {
   assert.equal(req('HEAD', { 'sec-fetch-site': 'same-origin' }), true)
   assert.equal(req('POST', { origin: 'http://localhost:4455', 'sec-fetch-site': 'same-origin', 'x-bawaba': '1' }), true)
 })
+
+test('the page opens from a link or after a certificate warning, but its data never does', () => {
+  const nav = { host: 'localhost:4455', 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+  const open = (url: string, headers = nav, method = 'GET') => trusted({ method, headers, url }, hosts)
+  assert.equal(open('/'), true)
+  assert.equal(open('/api/state'), false)
+  assert.equal(open('//api/state'), false)
+  assert.equal(open('/', { ...nav, 'sec-fetch-dest': 'iframe' }), false, 'not inside another site')
+  assert.equal(open('/', { ...nav, host: 'evil.com' }), false)
+  assert.equal(open('/', nav, 'POST'), false)
+})

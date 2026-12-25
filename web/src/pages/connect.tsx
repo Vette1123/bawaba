@@ -10,6 +10,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { Switch } from '@/components/ui/switch'
 import { post, refresh, type ApiError, type AppState, type DnsGoal } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { installed, IOS, phoneName } from '@/lib/pwa'
 import { go } from '@/lib/route'
 import { GoalPicker } from './dns.tsx'
 
@@ -17,7 +18,7 @@ import { GoalPicker } from './dns.tsx'
 function Portal({ children }: { children: ReactNode }) {
   const { lang, setLang } = useI18n()
   return (
-    <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-door text-door-foreground">
+    <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-door pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-door-foreground">
       <header className="flex items-center justify-between [--ring:var(--door-brass)] px-5 py-4 sm:px-8">
         <span className="flex items-center gap-3 text-lg font-semibold"><Mark className="size-7 text-door-brass" />{lang === 'ar' ? 'بوابة' : 'Bawaba'}</span>
         <Button variant="ghost" size="sm" className="hover:bg-door-active hover:text-door-foreground" lang={lang === 'ar' ? 'en' : 'ar'} onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'English' : 'العربية'}</Button>
@@ -134,6 +135,48 @@ export function Connect({ state }: { state: AppState }) {
           <p className="ltr mt-1 text-muted-foreground">{state.supported.flatMap((f) => f.models).join(', ')}</p>
         </div>
       )}
+    </Portal>
+  )
+}
+
+/** A phone that this Mac does not know yet. The QR code brings the pairing code along in the address. */
+export function Pair() {
+  const { t } = useI18n()
+  const [code, setCode] = useState('')
+  const [name, setName] = useState(phoneName)
+  const pair = useAct(async (c: string) => {
+    await post('/pair', { code: c, name })
+    history.replaceState(null, '', '#/home')
+    // A fresh load lets an iPhone read the install details that carry this pairing into the app.
+    if (IOS && !installed()) location.reload(); else await refresh('/state')
+  })
+  // Scanning a second code while this page is open only changes the hash, so listen for that too.
+  const seen = useRef('')
+  const [moving, setMoving] = useState(() => new URLSearchParams(location.search).get('app'))
+  useEffect(() => {
+    if (moving) {
+      history.replaceState(null, '', `${location.pathname}#/home`)
+      void post('/pair', { app: moving }).then(() => refresh('/state')).catch(() => setMoving(null))
+    }
+    const scanned = () => {
+      const c = location.hash.match(/^#pair=([A-Z0-9]{8})$/i)?.[1]
+      if (c && c !== seen.current) { seen.current = c; setCode(c); pair.mutate(c) }
+    }
+    scanned()
+    addEventListener('hashchange', scanned)
+    return () => removeEventListener('hashchange', scanned)
+  }, [])
+  if (moving) return <Portal><LoaderCircle className="mx-auto my-16 size-8 animate-spin text-brass" /></Portal>
+  return (
+    <Portal>
+      <form className="flex flex-col gap-6" onSubmit={(e) => { e.preventDefault(); pair.mutate(code) }}>
+        <div><h1>{t('pair.title')}</h1><p className="mt-1.5 text-muted-foreground">{t('pair.intro')}</p></div>
+        <FieldGroup>
+          <Field><FieldLabel htmlFor="pc">{t('pair.code')}</FieldLabel><Input id="pc" dir="ltr" required maxLength={9} autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} className="h-12 text-xl tracking-[0.12em] uppercase" value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+          <Field><FieldLabel htmlFor="pn">{t('pair.name')}</FieldLabel><Input id="pn" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        </FieldGroup>
+        <Button type="submit" size="lg" className="h-11" disabled={pair.isPending || code.replace(/\W/g, '').length !== 8}>{pair.isPending && <LoaderCircle className="animate-spin" />}{t('pair.go')}</Button>
+      </form>
     </Portal>
   )
 }

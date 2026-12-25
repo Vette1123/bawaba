@@ -1,3 +1,4 @@
+import { post } from './api.ts'
 import { Direction } from 'radix-ui'
 import { createContext, use, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Key } from './dict.ts'
@@ -47,11 +48,12 @@ const Ctx = createContext<I18n & { setLang: (l: Lang) => void }>(null!)
 export const useI18n = () => use(Ctx)
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  const [lang, setLang] = useState<Lang>(() => {
+  const [lang, set] = useState<Lang>(() => {
     const saved = new URLSearchParams(location.search).get('lang') ?? localStorage.getItem('lang')
     return saved === 'ar' || saved === 'en' ? saved : navigator.language.startsWith('ar') ? 'ar' : 'en'
   })
-  const value = useMemo(() => ({ ...make(lang), setLang }), [lang])
+  // The server writes its alerts in the language last chosen here.
+  const value = useMemo(() => ({ ...make(lang), setLang: (l: Lang) => { set(l); post('/settings', { lang: l }).catch(() => {}) } }), [lang])
   useEffect(() => {
     document.documentElement.lang = lang
     document.documentElement.dir = value.dir

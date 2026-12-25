@@ -42,6 +42,10 @@ export const get = <T>(path: string) => request<T>('GET', path)
 export const post = <T = unknown>(path: string, body?: unknown) => request<T>('POST', path, body)
 export const call = <T = unknown>(method: string, args?: Record<string, unknown>) => post<T>('/call', { method, args })
 
+/** The phone this app is open on, so it is never offered a way to cut itself off. */
+export const me: { mac: string | null } = { mac: null }
+export const isMine = (d: { mac: string; isSelf: boolean }) => d.isSelf || d.mac === me.mac
+
 export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000, refetchOnWindowFocus: false } } })
 export const refresh = (...paths: string[]) => Promise.all(paths.map((p) => queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith(p) })))
 export const useGet = <T>(path: string, opts: { enabled?: boolean; every?: number } = {}) =>
@@ -67,11 +71,19 @@ export function useStream(on: boolean) {
   useEffect(() => {
     if (!on) return
     if (DEMO) { let stop = () => {}; void import('./demo.ts').then((d) => (stop = d.demoStream(push))); return () => stop() }
-    const es = new EventSource('/api/stream')
-    for (const t of ['snapshot', 'checkup', 'report', 'dns', 'speed'] as const) es.addEventListener(t, (e) => push(t, JSON.parse((e as MessageEvent).data)))
-    es.onopen = () => push('online', true)
-    es.onerror = () => push('online', false)
-    return () => es.close()
+    let es: EventSource
+    const open = () => {
+      es = new EventSource('/api/stream')
+      for (const t of ['snapshot', 'checkup', 'report', 'dns', 'speed'] as const) es.addEventListener(t, (e) => push(t, JSON.parse((e as MessageEvent).data)))
+      es.onopen = () => push('online', true)
+      es.onerror = () => push('online', false)
+    }
+    // Phones freeze the stream in the background without closing it, so coming back starts a new one.
+    let hidden = 0
+    const wake = () => { if (document.visibilityState === 'hidden') hidden = Date.now(); else if (hidden && Date.now() - hidden > 10_000) { es.close(); open(); void refresh('/') } }
+    open()
+    document.addEventListener('visibilitychange', wake)
+    return () => { document.removeEventListener('visibilitychange', wake); es.close() }
   }, [on])
 }
 
@@ -79,6 +91,7 @@ export function useStream(on: boolean) {
 
 export interface AppState {
   locked: boolean
+  phone: { mac: string | null } | null
   active: string | null
   gateway: string | null
   nativeKey: string

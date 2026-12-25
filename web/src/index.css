@@ -118,8 +118,10 @@
 
 @layer base {
   * { @apply border-border; scrollbar-color: var(--input) transparent; }
-  html { font-size: 15px; -webkit-font-smoothing: antialiased; }
-  body { @apply bg-background font-sans text-foreground; overflow-wrap: break-word; font-weight: 380; line-height: 1.55; font-feature-settings: "tnum"; }
+  /* The door colour shows behind a phone's status bar and when a page is pulled past its end. */
+  html { background: var(--door); font-size: 15px; -webkit-font-smoothing: antialiased; }
+  #root { @apply min-h-dvh bg-background; }
+  body { @apply font-sans text-foreground; overflow-wrap: break-word; font-weight: 380; line-height: 1.55; font-feature-settings: "tnum"; }
   h1 { font-weight: 560; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }
   h2 { font-weight: 540; font-size: 1.1rem; line-height: 1.35; }
   h3 { font-weight: 520; font-size: 0.95rem; }
@@ -158,6 +160,10 @@
   :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="toggle-group-item"], [data-slot="input"], [data-slot="input-group"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], nav a) { min-height: 44px; }
   [data-slot="button"][data-size^="icon"] { min-width: 44px; }
   input { font-size: 16px !important; }
+  /* An iPhone sizes its own time field wider than the space it is given. */
+  input[type="time"] { appearance: none; direction: ltr; }
+  input[type="time"]::-webkit-date-and-time-value { text-align: left; }
+  [dir="rtl"] input[type="time"]::-webkit-date-and-time-value { text-align: right; }
 }
 
 @media (prefers-reduced-motion: reduce) {

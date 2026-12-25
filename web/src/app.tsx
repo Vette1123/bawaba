@@ -1,11 +1,13 @@
 import { useEffect } from 'react'
+import { toast } from 'sonner'
 import { Failure } from './components/bits.tsx'
 import { Shell } from './components/shell.tsx'
-import { DEMO, useGet, useLive, useStream, type AppState } from './lib/api.ts'
+import { DEMO, me, useGet, useLive, useStream, type AppState } from './lib/api.ts'
 import { useI18n } from './lib/i18n.tsx'
+import { usePwa } from './lib/pwa.ts'
 import { useRoute } from './lib/route.ts'
 import { Assistant } from './pages/assistant.tsx'
-import { Connect, Locked, Onboarding } from './pages/connect.tsx'
+import { Connect, Locked, Onboarding, Pair } from './pages/connect.tsx'
 import { Devices } from './pages/devices.tsx'
 import { Dns } from './pages/dns.tsx'
 import { Guide } from './pages/guide.tsx'
@@ -27,6 +29,9 @@ export function App() {
   const route = useRoute()
   const state = useGet<AppState>('/state', { every: DEMO ? undefined : 20_000 })
   const s = state.data
+  me.mac = s?.phone?.mac ?? null
+  const { update } = usePwa()
+  useEffect(() => { if (update) toast(t('app.update'), { duration: Infinity, action: { label: t('app.update.go'), onClick: () => location.reload() } }) }, [update, t])
   const inside = !!s && !s.locked && !!s.active
   useStream(inside)
   const snap = useLive('snapshot')
@@ -37,6 +42,7 @@ export function App() {
     scrollTo(0, 0)
   }, [route, inside, t])
 
+  if (state.error?.code === 'unpaired') return <Pair />
   if (state.error && !s) return <main className="mx-auto max-w-xl px-6 pt-32"><Failure error={state.error} retry={() => void state.refetch()} /></main>
   if (!s) return null
   if (s.locked) return <Locked />
