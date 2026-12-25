@@ -80,7 +80,7 @@ export async function call(method: string, args: Args = {}, by: By = 'user'): Pr
   const run = Object.hasOwn(calls, method) ? calls[method as keyof typeof calls] : undefined
   const { driver, router } = session.need()
   if (!run || !(session.capabilities as string[]).includes(method)) throw new RouterError('unsupported', 'This router does not offer that.')
-  const out = await run(driver, args)
+  const out = await session.turn(() => run(driver, args))
   if (!READS.has(method)) {
     logEvent(router.id, method, { ...Object.fromEntries(Object.entries({ ...args, ...(args.patch as Args) }).filter(([k]) => !/password|patch/i.test(k))), by })
     wake()

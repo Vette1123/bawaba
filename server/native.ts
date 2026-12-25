@@ -54,5 +54,5 @@ export function startNative(port: number, appOrigin: string) {
       if (target.pin && (s as TLSSocket).getPeerCertificate().fingerprint256 !== target.pin) up.destroy()
       else req.pipe(up)
     }))
-  }).listen(port, '127.0.0.1')
+  }).on('error', () => console.error(`Port ${port} is taken, so the router's own page will not open inside Bawaba. Everything else works.`)).listen(port, '127.0.0.1')
 }

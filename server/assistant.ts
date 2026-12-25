@@ -56,9 +56,9 @@ async function run(): Promise<Report> {
   const check = await step('line', () => quickCheck(router.host))
   const signal = await step('wifi', wifiSignal)
   const neighbors = await step('wifi', wifiScan)
-  const wifi = driver.wifi && (await step('settings', () => driver.wifi!()))
-  const lan = driver.lan && (await step('settings', () => driver.lan!()))
-  const toggles = driver.toggles && (await step('settings', () => driver.toggles!()))
+  const wifi = driver.wifi && (await step('settings', () => session.turn(() => driver.wifi!())))
+  const lan = driver.lan && (await step('settings', () => session.turn(() => driver.lan!())))
+  const toggles = driver.toggles && (await step('settings', () => session.turn(() => driver.toggles!())))
   const dns = await step('dns', () => benchmarkDns())
   const dnsIntercepted = await step('dns', isIntercepted)
   const [mtu, pub] = (await step('internet', () => Promise.all([findMtu(), publicIp()]))) ?? [undefined, undefined]
@@ -85,16 +85,16 @@ async function run(): Promise<Report> {
 async function undoFor(a: Action): Promise<Action | null> {
   const { driver } = session.need()
   if (a.method === 'setLan') {
-    const l: LanSettings = await driver.lan!()
+    const l: LanSettings = await session.turn(() => driver.lan!())
     return { ...a, args: l.dnsAuto ? { dnsAuto: true } : { dnsAuto: false, dns: l.dns } }
   }
   if (a.method === 'setWifi') {
-    const w: WifiNetwork | undefined = (await driver.wifi!()).find((x) => x.id === a.args.id)
+    const w: WifiNetwork | undefined = (await session.turn(() => driver.wifi!())).find((x) => x.id === a.args.id)
     const patch = a.args.patch as Record<string, unknown>
     return w ? { ...a, args: { id: w.id, patch: Object.fromEntries(Object.keys(patch).map((k) => [k, w[k as keyof WifiNetwork]])) } } : null
   }
   if (a.method === 'setToggle') {
-    const t = (await driver.toggles!()).find((x) => x.id === a.args.id)
+    const t = (await session.turn(() => driver.toggles!())).find((x) => x.id === a.args.id)
     return t ? { ...a, args: { id: t.id, value: t.value } } : null
   }
   return null

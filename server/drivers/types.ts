@@ -2,7 +2,8 @@
 
 export type Band = '2.4' | '5' | 'lan' | 'unknown'
 
-export interface Credentials { username: string; password: string }
+/** `known`: the router accepted this login before, so a refusal it does not count means it is busy, not that the password is wrong. */
+export interface Credentials { username: string; password: string; known?: boolean }
 
 export interface RouterInfo {
   model: string

@@ -1,99 +1,35 @@
 import assert from 'node:assert/strict'
-import http from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { RouterHttp } from '../server/drivers/http.ts'
-import { huaweiOnt } from '../server/drivers/huawei-ont.ts'
+import { huaweiOnt, type HuaweiOnt } from '../server/drivers/huawei-ont.ts'
+import type { RouterError } from '../server/drivers/types.ts'
+import { fakeHuawei, PHONE, RIGHT as creds, TV } from './fake-huawei.ts'
 
-const PHONE = 'AA:BB:CC:DD:EE:01'
-const obj = (ctor: string, ...args: (string | number)[]) => `new ${ctor}(${args.map((a) => JSON.stringify(String(a))).join(',')}),`
-
-async function fake(t: TestContext, opts: { lockLeft?: number; fails?: number } = {}) {
-  const filter: string[][] = []
-  const policers: number[] = []
-  const rules: { policer: string; src: string; dst: string }[] = []
-  const writes: { url: URL; form: URLSearchParams; issued: string }[] = []
-  const tokens = new Map<string, string>()
-  let enabled = '0'
-  let logins = 0
-  let n = 0
-  const server = http.createServer(async (req, res) => {
-    let body = ''
-    for await (const c of req) body += c
-    const url = new URL(req.url!, 'http://x')
-    const f = new URLSearchParams(body)
-    const path = url.pathname.slice(1)
-    const signedIn = /sid=abc/.test(req.headers.cookie ?? '')
-    if (path === '') return res.end(`var LockLeftTime = '${opts.lockLeft ?? 0}'; var errloginlockNum = '3'; var LoginTimes = '${opts.fails ?? 0}';`)
-    if (path === 'asp/GetRandCount.asp') return res.end('\uFEFFfeedface')
-    if (path === 'login.cgi') {
-      logins++
-      if (f.get('PassWord') === Buffer.from('right-pass').toString('base64') && f.get('x.X_HW_Token') === 'feedface') {
-        res.setHeader('Set-Cookie', 'Cookie=sid=abc:Language:english:id=1;path=/')
-      }
-      return res.end('')
-    }
-    if (!signedIn) { res.statusCode = 403; return res.end('') }
-    if (path.endsWith('.cgi')) {
-      const page = url.searchParams.get('RequestFile')!
-      writes.push({ url, form: f, issued: tokens.get(page)! })
-      if (f.get('x.X_HW_Token') !== tokens.get(page)) { res.statusCode = 403; return res.end('') }
-      tokens.delete(page)
-      const x = url.searchParams.get('x') ?? ''
-      if (path.endsWith('add.cgi') && x.endsWith('WLANMacFilter')) filter.push([`rule${++n}`, f.get('x.SSIDName')!, f.get('x.DeviceName')!, f.get('x.SourceMACAddress')!])
-      if (f.has('x.WlanMacFilterRight')) enabled = f.get('x.WlanMacFilterRight')!
-      if (f.has('y.PeakRate')) policers.push(Number(f.get('y.PeakRate')))
-      if (f.has('x.ClassPolicer')) rules.push({ policer: f.get('x.ClassPolicer')!, src: f.get('x.SourceMACAddress')!, dst: f.get('x.DestMACAddress')! })
-      return res.end('ok')
-    }
-    const token = (++n).toString(16).padStart(32, '0')
-    tokens.set(path, token)
-    const hidden = `<input type="hidden" id="hwonttoken" value="${token}">`
-    if (path.endsWith('GetLanUserDevInfo.asp')) {
-      return res.end(obj('USERDevice', 'd1', '192.168.100.2', PHONE.toLowerCase(), 'SSID5', '', '', 'Online', '', '', 'phone')
-        + obj('USERDeviceNew', 'd2', '192.168.100.3', 'aa:bb:cc:dd:ee:02', 'LAN1', '', '', 'Offline', '', '', '--'))
-    }
-    if (path.endsWith('getassociateddeviceinfo.asp')) {
-      return res.end(obj('stAssociatedDevice', 'IGD.LANDevice.1.WLANConfiguration.5.AssociatedDevice.1', PHONE, '60', '-', '866', '-48'))
-    }
-    if (path.endsWith('wlanmacfilter.asp')) return res.end(`var enableFilter = '${enabled}'; var Mode = '0'; ${filter.map((r) => obj('stMacFilter', ...r)).join('')}${hidden}`)
-    if (path.endsWith('macfilter.asp')) return res.end(`var enableFilter = '0'; var Mode = '0';${hidden}`)
-    if (path.endsWith('qosconfig.asp')) {
-      return res.end(obj('QosSmartEnableInfo', 'q', '1', '5000', '40000')
-        + policers.map((p, i) => obj('QosSmartRateItem', `IGD.QueueManagement.Policer.${i + 1}`, '', p, '1')).join('')
-        + rules.map((r, i) => obj('QosSmartItem', `rule.${i}`, ...Array(15).fill(''), r.policer, r.src, r.dst)).join('') + hidden)
-    }
-    if (path.endsWith('dslinfo.asp')) {
-      return res.end('function DSLInfo(domain, Status, UpCurrRate, DownCurrRate, UpMaxRate, DownMaxRate, UpNoiseMargin, DownNoiseMargin, UpAttenuation, DownAttenuation){}'
-        + obj('DSLInfo', 'd', 'Up', '4999', '39999', '6000', '52000', '11.5', '9', '20', '31'))
-    }
-    res.statusCode = 404
-    res.end('')
-  })
+async function fake(t: TestContext) {
+  const { state, server } = fakeHuawei()
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   t.after(() => server.close())
   const { port } = server.address() as { port: number }
-  const driver = huaweiOnt.create(new RouterHttp('127.0.0.1', { secure: false, port }))
-  return { driver, writes, logins: () => logins }
+  return { router: state, driver: huaweiOnt.create(new RouterHttp('127.0.0.1', { secure: false, port })) as HuaweiOnt }
 }
-
-const creds = { username: 'admin', password: 'right-pass' }
 
 test('signs in', async (t) => {
   const r = await fake(t)
   await r.driver.login(creds)
-  assert.equal(r.logins(), 1)
+  assert.equal(r.router.logins, 1)
 })
 
 test('a wrong password is tried once and reports the attempts left', async (t) => {
-  const r = await fake(t, { fails: 1 })
-  await assert.rejects(r.driver.login({ username: 'admin', password: 'nope' }), { code: 'bad_credentials', detail: { attemptsLeft: 2 } })
-  assert.equal(r.logins(), 1)
+  const r = await fake(t)
+  await assert.rejects(r.driver.login({ username: 'admin', password: 'nope' }), { code: 'bad_credentials', detail: { attemptsLeft: 2, counted: true } })
+  assert.equal(r.router.logins, 1)
 })
 
 test('a locked router gets no password', async (t) => {
-  const r = await fake(t, { lockLeft: 55 })
+  const r = await fake(t)
+  r.router.lockLeft = 55
   await assert.rejects(r.driver.login(creds), { code: 'locked', detail: { seconds: 55 } })
-  assert.equal(r.logins(), 0)
+  assert.equal(r.router.logins, 0)
 })
 
 test('lists devices with band, signal and name', async (t) => {
@@ -101,7 +37,7 @@ test('lists devices with band, signal and name', async (t) => {
   await driver.login(creds)
   assert.deepEqual((await driver.devices()).map((d) => [d.mac, d.hostname, d.band, d.online, d.blocked, d.rssiDbm, d.linkMbps]), [
     [PHONE, 'phone', '5', true, false, -48, 866],
-    ['AA:BB:CC:DD:EE:02', '', 'lan', false, false, undefined, undefined],
+    [TV, '', 'lan', false, false, undefined, undefined],
   ])
 })
 
@@ -118,18 +54,205 @@ test('blocking a Wi-Fi device sends each write with that page\'s fresh token', a
   const r = await fake(t)
   await r.driver.login(creds)
   await r.driver.setBlocked!(PHONE, true, 'My <phone>')
-  assert.deepEqual(r.writes.map((w) => [w.url.pathname.split('/').pop(), w.form.get('x.SSIDName'), w.form.get('x.DeviceName')]), [
+  assert.deepEqual(r.router.writes.map((w) => [w.url.pathname.split('/').pop(), w.form.get('x.SSIDName'), w.form.get('x.DeviceName')]), [
     ['add.cgi', 'SSID-1', 'My phone'], ['add.cgi', 'SSID-5', 'My phone'], ['set.cgi', null, null],
   ])
-  for (const w of r.writes) assert.equal(w.form.get('x.X_HW_Token'), w.issued)
-  assert.equal(new Set(r.writes.map((w) => w.issued)).size, 3)
+  for (const w of r.router.writes) assert.equal(w.form.get('x.X_HW_Token'), w.issued)
+  assert.equal(new Set(r.router.writes.map((w) => w.issued)).size, 3)
 })
 
 test('limiting a device sends each write with the page token', async (t) => {
   const r = await fake(t)
   await r.driver.login(creds)
   await r.driver.setLimit!(PHONE, { downMbps: 5 })
-  assert.deepEqual(r.writes.map((w) => w.form.get('y.PeakRate') ?? w.form.get('x.DestMACAddress')), ['5000000', PHONE])
-  for (const w of r.writes) assert.equal(w.form.get('x.X_HW_Token'), w.issued)
+  assert.deepEqual(r.router.writes.map((w) => w.form.get('y.PeakRate') ?? w.form.get('x.DestMACAddress')), ['5000000', PHONE])
+  for (const w of r.router.writes) assert.equal(w.form.get('x.X_HW_Token'), w.issued)
   assert.equal((await r.driver.devices())[0]!.limitDownMbps, 5)
+})
+
+test('signing in and every read leave the router untouched', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  for (const read of ['info', 'devices', 'line', 'wan'] as const) await r.driver[read]!()
+  await r.driver.logout()
+  assert.deepEqual(r.router.writes, [])
+})
+
+test('never wakes a filter that would cut other people off', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  // Switched off, but set to "only these may join": turning it on would cut the whole house except the blocked phone.
+  r.router.wifiFilter.allow = true
+  await assert.rejects(r.driver.setBlocked!(PHONE, true, 'phone'), { code: 'rejected' })
+  // Switched off with an old rule inside: turning it on would cut that device too.
+  r.router.wifiFilter = { on: false, allow: false, rules: [{ path: 'wifi.9', ssid: 'SSID-1', name: 'old laptop', mac: 'AA:BB:CC:DD:EE:09' }] }
+  await assert.rejects(r.driver.setBlocked!(PHONE, true, 'phone'), { code: 'rejected' })
+  assert.deepEqual(r.router.writes, [])
+})
+
+test('a block that fails halfway is taken back', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.refuseWrite = 2
+  await assert.rejects(r.driver.setBlocked!(PHONE, true, 'phone'), { code: 'rejected' })
+  assert.deepEqual([r.router.wifiFilter.rules, r.router.wifiFilter.on], [[], false])
+})
+
+/** Long enough after signing in that a lost session is an ordinary timeout. */
+const later = (t: TestContext, ms = 60_000) => t.mock.timers.enable({ apis: ['Date'], now: Date.now() + ms })
+
+test('a dropped session signs in once, however many requests notice', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  later(t)
+  r.router.kickOut()
+  const got = await Promise.all([r.driver.info(), r.driver.line!(), r.driver.wan!(), r.driver.devices()])
+  assert.equal(got[0].model, 'DN8245V-56')
+  assert.equal(r.router.logins, 2)
+})
+
+test('steps aside for two minutes when someone else keeps taking the session', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.kickOut()
+  later(t, 0)
+  // The app keeps asking every 8 seconds, and that must not push the return further away.
+  for (let s = 0; s < 120; s += 8) { await assert.rejects(r.driver.info(), { code: 'session_busy' }); t.mock.timers.tick(8000) }
+  assert.equal(r.router.logins, 1)
+  await r.driver.info()
+  assert.equal(r.router.logins, 2)
+})
+
+test('a password changed elsewhere is tried once, not until the router locks', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  later(t)
+  r.router.password = 'changed'
+  r.router.kickOut()
+  await Promise.allSettled([r.driver.info(), r.driver.line!(), r.driver.wan!()])
+  await Promise.allSettled([r.driver.info(), r.driver.devices()])
+  assert.deepEqual([r.router.logins, r.router.lockLeft], [2, 0])
+})
+
+test('never spends the last try before a lock on its own', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  later(t)
+  r.router.kickOut()
+  r.router.fails = 2
+  await assert.rejects(r.driver.info(), { code: 'session_busy' })
+  assert.equal(r.router.logins, 1)
+})
+
+test('a network cut during sign-in keeps the login for next time', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  later(t)
+  r.router.kickOut()
+  r.router.hangUp = true
+  await assert.rejects(r.driver.info(), { code: 'unreachable' })
+  r.router.hangUp = false
+  assert.equal((await r.driver.info()).model, 'DN8245V-56')
+})
+
+test('a page this account may not open is checked twice, then left alone, and never costs a sign-in', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  later(t)
+  r.router.forbidden = ['qosconfig.asp', 'html/bbsp/macfilter/macfilter.asp']
+  for (let i = 0; i < 3; i++) { assert.equal((await r.driver.devices()).length, 2); t.mock.timers.tick(60_000) }
+  assert.equal(r.router.logins, 1)
+  assert.equal(r.router.refused, 4)
+})
+
+test('the ninth block is refused before anything is written', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.wifiFilter = { on: true, allow: false, rules: Array.from({ length: 8 }, (_, i) => ({ path: `wifi.x${i}`, ssid: 'SSID-5', name: `d${i}`, mac: `AA:BB:CC:DD:FF:0${i}` })) }
+  await assert.rejects(r.driver.setBlocked!(PHONE, true, 'phone'), { code: 'limit_reached' })
+  assert.deepEqual(r.router.writes, [])
+})
+
+test('unblocking removes this device only', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  const other = { path: 'wifi.keep', ssid: 'SSID-1', name: 'other', mac: 'AA:BB:CC:DD:FF:01' }
+  r.router.wifiFilter = { on: true, allow: false, rules: [other] }
+  await r.driver.setBlocked!(PHONE, true, 'phone')
+  await r.driver.setBlocked!(PHONE, false, 'phone')
+  assert.deepEqual(r.router.wifiFilter, { on: true, allow: false, rules: [other] })
+})
+
+test('two devices limited to the same speed do not share it', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  await r.driver.setLimit!(PHONE, { downMbps: 5 })
+  await r.driver.setLimit!(TV, { downMbps: 5 })
+  assert.equal(new Set(r.router.qos.rules.map((x) => x.policer)).size, 2)
+  // Lifting one frees its rate for the next, so rates do not pile up in the router.
+  await r.driver.setLimit!(PHONE, {})
+  await r.driver.setLimit!(PHONE, { downMbps: 5 })
+  assert.equal(r.router.qos.policers.length, 2)
+})
+
+test('turning speed control on never caps the house, and never wakes old rules', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.qos = { on: false, up: 0, down: 0, noCeiling: false, policers: [{ id: 1, peak: 1e6 }], rules: [{ path: 'qos.old', policer: '1', src: '', dst: TV }] }
+  await assert.rejects(r.driver.setLimit!(PHONE, { downMbps: 5 }), { code: 'rejected' })
+  assert.deepEqual(r.router.writes, [])
+  r.router.qos.rules = []
+  await r.driver.setLimit!(PHONE, { downMbps: 5 })
+  assert.deepEqual([r.router.qos.up, r.router.qos.down], [6000, 52000]) // the most this line can reach
+})
+
+test('a new limit that fails puts the old one back', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  await r.driver.setLimit!(PHONE, { downMbps: 5 })
+  r.router.refuseWrite = r.router.writes.length + 2 // the old rule is gone, the new rate is refused
+  await assert.rejects(r.driver.setLimit!(PHONE, { downMbps: 9 }), { code: 'rejected' })
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 })
+  assert.equal((await r.driver.devices()).find((d) => d.mac === PHONE)!.limitDownMbps, 5)
+})
+
+test('a restart that never reached the router is not reported as done', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.hangUp = true
+  await assert.rejects(r.driver.reboot!(), { code: 'unreachable' })
+})
+
+test('a saved login refused while someone else is signed in is tried again, not thrown away', async (t) => {
+  const r = await fake(t)
+  r.router.held = true
+  await assert.rejects(r.driver.login({ ...creds, known: true }), { code: 'session_busy' })
+  await assert.rejects(r.driver.login(creds), (e: RouterError) => e.code === 'bad_credentials' && e.detail.counted === false)
+  r.router.held = false
+  r.router.fails = 2
+  const before = r.router.logins
+  await assert.rejects(r.driver.login({ ...creds, known: true }), { code: 'session_busy' }) // one try left before the lock
+  assert.equal(r.router.logins, before)
+})
+
+test('one stray refusal does not close a page for good', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  const ask = r.driver.http.request.bind(r.driver.http)
+  let stray = true
+  r.driver.http.request = async (path, o) => {
+    const reply = await ask(path, o)
+    if (path.endsWith('dslinfo.asp') && stray) { stray = false; return { ...reply, status: 403 } }
+    return reply
+  }
+  assert.equal((await r.driver.line!()).downKbps, 39999)
+})
+
+test('on firmware without a house ceiling, a limit touches that one device and nothing shared', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  await r.driver.setLimit!(PHONE, { downMbps: 5, upMbps: 1 })
+  assert.ok(r.router.writes.every((w) => !w.form.has('z.X_HW_Bandwidth')))
+  await r.driver.setLimit!(PHONE, {})
+  assert.deepEqual([r.router.qos.up, r.router.qos.down, r.router.qos.rules.length], [0, 0, 0])
 })

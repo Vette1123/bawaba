@@ -43,29 +43,63 @@ export function gatewayIp(): Promise<string | null> {
   return new Promise((r) => execFile('/sbin/route', ['-n', 'get', 'default'], { timeout: 5000 }, (_e, out) => r(out?.match(/gateway: ([\d.]+)/)?.[1] ?? null)))
 }
 
+/** `mac:` and the router's hardware address: the only way to know a router that has no certificate. */
+const hardwarePin = (ip: string): Promise<string | null> =>
+  new Promise((r) => execFile('/usr/sbin/arp', ['-n', ip], { timeout: 3000 }, (_e, out) => { const m = out?.match(/ at ([0-9a-f:]{11,17}) on /i)?.[1]; r(m ? `mac:${m}` : null) }))
+
+/** The pin to go on with, or a refusal when something else answers at this address. A router that learned HTTPS moves on to its certificate. */
+export function pinFor(pin: string | undefined, secure: boolean, hardware: string | null): string | undefined {
+  if (secure && !pin?.startsWith('mac:')) return pin
+  if (pin && pin !== hardware) throw new RouterError('cert_changed', 'This does not look like the router you signed in to before.')
+  return secure ? undefined : hardware ?? undefined
+}
+
 const routerRow = (id: string) => db.prepare('SELECT * FROM routers WHERE id = ?').get(id) as unknown as SavedRouter | undefined
 export const savedRouters = () => db.prepare('SELECT * FROM routers ORDER BY last_used DESC').all() as unknown as SavedRouter[]
 
 class Session {
+  #turn: Promise<unknown> = Promise.resolve()
+  #connecting: Promise<Snapshot | null> | null = null
   driver: Driver | null = null
   router: SavedRouter | null = null
   snapshot: Snapshot | null = null
+  /** When the last good reading began, on a clock that never jumps. */
+  readAt = 0
   #last: { at: number; rx: number; tx: number; dev: Map<string, { rx: number; tx: number }> } | null = null
   #tick = 0
+  /** How many times someone signed in, so a retry left over from before knows it is out of date. */
+  signIns = 0
 
   get capabilities() {
     return this.driver ? OPTIONAL.filter((m) => typeof this.driver![m] === 'function') : []
   }
 
-  async connect(host: string, creds: Credentials, remember: boolean) {
+  /**
+   * One conversation with the router at a time. Its write tokens work once, so a reading in the middle of a change would
+   * spoil the change. Never call this from inside itself.
+   */
+  turn<T>(f: () => Promise<T>): Promise<T> {
+    const run = this.#turn.then(f)
+    this.#turn = run.catch(() => {})
+    return run
+  }
+
+  /** A second tap while the first sign-in is still running shares it: each extra try could cost one of the router's three. */
+  connect(host: string, creds: Credentials, remember: boolean) {
+    return (this.#connecting ??= this.#connect(host, creds, remember).finally(() => { this.#connecting = null }))
+  }
+
+  async #connect(host: string, creds: Credentials, remember: boolean) {
     const found = await identify(host)
     const id = `${found.family}@${host}`
     const known = routerRow(id)
     let pin = known?.pin ?? undefined
-    const http = new RouterHttp(host, { secure: found.secure, pin, onPin: (fp) => (pin = fp) })
+    // Another router can sit at the same address in another home. It must not be handed this one's password.
+    pin = pinFor(pin, found.secure, !found.secure || pin?.startsWith('mac:') ? await hardwarePin(host) : null)
+    const http = new RouterHttp(host, { secure: found.secure, pin: found.secure ? pin : undefined, onPin: (fp) => (pin = fp) })
     const driver = createDriver(found.family, http)
     try {
-      await driver.login(creds)
+      await this.turn(() => driver.login(creds))
     } catch (e) {
       logEvent(id, 'login_failed', { code: (e as RouterError).code ?? 'error' })
       throw e
@@ -74,13 +108,14 @@ class Session {
     db.prepare(`INSERT INTO routers (id, host, family, model, pin, username, last_used) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET model = excluded.model, pin = excluded.pin, username = excluded.username, last_used = excluded.last_used`)
       .run(id, host, found.family, found.model, pin ?? null, creds.username, Date.now())
-    if (remember) await saveLogin(id, creds)
     this.driver = driver
     this.router = routerRow(id)!
     this.#last = null
     this.#tick = 0
+    this.signIns++
     logEvent(id, 'connected', { model: found.model })
     await this.poll()
+    if (remember) await saveLogin(id, creds)
     return this.snapshot
   }
 
@@ -89,10 +124,11 @@ class Session {
     const creds = r && (await loadLogin(id))
     if (!r || !creds) throw new RouterError('bad_credentials', 'No saved login for this router.')
     try {
-      return await this.connect(r.host, creds, false)
+      return await this.connect(r.host, { ...creds, known: true }, false)
     } catch (e) {
       // A refused saved password must not be retried on every start: three misses lock the router.
-      if ((e as RouterError).code === 'bad_credentials') await forgetLogin(id)
+      // A refusal the router did not count as a miss means another admin was signed in, so the password stays.
+      if ((e as RouterError).code === 'bad_credentials' && (e as RouterError).detail.counted !== false) await forgetLogin(id)
       throw e
     }
   }
@@ -102,7 +138,7 @@ class Session {
     this.driver = null
     this.router = null
     this.snapshot = null
-    if (d) await d.logout().catch(() => {})
+    if (d) await this.turn(() => d.logout()).catch(() => {})
     emit('snapshot', null)
   }
 
@@ -110,6 +146,7 @@ class Session {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
     for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
+    for (const k of ['door', 'priority', 'lockdown', 'checked']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }
 
@@ -118,16 +155,22 @@ class Session {
     return { driver: this.driver, router: this.router }
   }
 
-  async poll() {
+  poll() {
+    return this.turn(() => this.#poll())
+  }
+
+  async #poll() {
+    if (!this.driver || !this.router) return // signed out while this waited for its turn
     const { driver, router } = this.need()
     const slow = this.#tick++ % 4 === 0
+    const began = performance.now()
     const prev = this.snapshot
     const snap: Snapshot = {
       at: Date.now(), capabilities: this.capabilities, door: setting.get(`door:${router.id}`, 'open'), priority: setting.get(`priority:${router.id}`, null), devices: prev?.devices ?? [], info: prev?.info, line: prev?.line, wan: prev?.wan,
       router: { id: router.id, host: router.host, family: router.family, model: router.model, name: router.name },
     }
     const soft = async <T>(p: Promise<T> | undefined): Promise<T | undefined> => {
-      try { return await p } catch (e) { if (['unreachable', 'expired', 'bad_credentials', 'locked', 'cert_changed'].includes((e as RouterError).code)) throw e; return undefined }
+      try { return await p } catch (e) { if (['unreachable', 'expired', 'bad_credentials', 'locked', 'cert_changed', 'session_busy'].includes((e as RouterError).code)) throw e; return undefined }
     }
     try {
       const raw = await driver.devices()
@@ -144,6 +187,7 @@ class Session {
     }
     if (this.router?.id !== router.id) return
     this.snapshot = snap
+    if (!snap.error) this.readAt = began
     emit('snapshot', snap)
   }
 
@@ -209,13 +253,17 @@ const jobs: (() => Promise<void>)[] = []
 /** Runs after every poll (timed pauses, assistant). */
 export const everyPoll = (fn: () => Promise<void>) => { jobs.push(fn) }
 
+export async function runJobs() {
+  for (const j of jobs) await j().catch((e) => console.error('job failed:', e.message))
+}
+
 async function loop() {
   if (running) return
   running = true
   clearTimeout(timer)
   try {
     if (session.driver) await session.poll()
-    for (const j of jobs) await j().catch((e) => console.error('job failed:', e.message))
+    await runJobs()
   } catch (e) {
     console.error('poll failed:', (e as Error).message)
   } finally {

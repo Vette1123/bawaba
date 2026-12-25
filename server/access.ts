@@ -22,6 +22,8 @@ export interface Schedule { id: number; mac: string; days: string; start: number
 
 export const blocksFor = (router: string) => db.prepare('SELECT mac, reason, until FROM blocks WHERE router = ?').all(router) as unknown as Block[]
 export const schedules = (router: string) => db.prepare('SELECT id, mac, days, start, stop, enabled FROM schedules WHERE router = ?').all(router) as unknown as Schedule[]
+/** The router itself is out of reach, so whatever comes next would fail too. */
+const gone = (e: unknown) => ['unreachable', 'expired', 'session_busy'].includes((e as RouterError | undefined)?.code ?? '')
 const nameOf = (mac: string) => session.snapshot?.devices.find((d) => d.mac === mac)?.name || mac
 
 /** `by` is the phone that asked, which must not cut itself off either. */
@@ -38,43 +40,74 @@ export function windowEnd(s: Pick<Schedule, 'start' | 'stop'>, at: Date): number
   return new Date(at.getFullYear(), at.getMonth(), at.getDate() + (s.start >= s.stop && m >= s.start ? 1 : 0), 0, s.stop).getTime()
 }
 
-async function apply(mac: string) {
-  const { driver, router } = session.need()
-  if (!driver.setBlocked) throw new RouterError('unsupported', 'This router cannot block devices.')
-  const want = blocksFor(router.id).some((b) => b.mac === mac)
-  await driver.setBlocked(mac, want, nameOf(mac))
-  wake()
+const save = (router: string, mac: string, rows: Block[]) => {
+  db.exec('BEGIN')
+  db.prepare('DELETE FROM blocks WHERE router = ? AND mac = ?').run(router, mac)
+  for (const b of rows) db.prepare('INSERT INTO blocks VALUES (?, ?, ?, ?)').run(router, mac, b.reason, b.until)
+  db.exec('COMMIT')
 }
 
-async function setReason(mac: string, reason: Reason, on: boolean, until: number | null = null) {
-  const { router } = session.need()
-  const before = blocksFor(router.id).filter((b) => b.mac === mac)
-  if (on) db.prepare('INSERT INTO blocks VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET until = excluded.until').run(router.id, mac, reason, until)
-  else db.prepare('DELETE FROM blocks WHERE router = ? AND mac = ? AND reason = ?').run(router.id, mac, reason)
-  try {
-    await apply(mac)
-  } catch (e) {
-    // Keep our record equal to the router's state.
-    db.prepare('DELETE FROM blocks WHERE router = ? AND mac = ?').run(router.id, mac)
-    for (const b of before) db.prepare('INSERT INTO blocks VALUES (?, ?, ?, ?)').run(router.id, mac, b.reason, b.until)
-    throw e
-  }
+/** Changes the router never confirmed, and when. A good reading that started later says whether they took. */
+const unsure = new Map<string, number>()
+/** When we last changed each device, so a reading from before that is not mistaken for news. */
+const changed = new Map<string, number>()
+/** Turned down before anything was written. After any other failure only the router knows whether the change took. */
+const untouched = (e: RouterError) => ['limit_reached', 'unsupported', 'invalid'].includes(e.code) || (e.code === 'rejected' && Boolean(e.detail?.why))
+/** Bawaba is on its way out of this router, so nothing new may be cut off: nobody would be left to lift it. */
+let leaving = false
+
+/**
+ * Give a device a new set of reasons to be off, on the router and in our record. The record is written first when cutting
+ * off and last when letting in, so a crash or a lost answer can leave a reason too many, which expires or can be tapped
+ * away, and never a device cut off with no reason left to lift.
+ */
+function change(mac: string, next: (now: Block[]) => Block[], always = false): Promise<void> {
+  return session.turn(async () => {
+    const { driver, router } = session.need()
+    if (!driver.setBlocked) throw new RouterError('unsupported', 'This router cannot block devices.')
+    let before = blocksFor(router.id).filter((b) => b.mac === mac)
+    const after = next(before)
+    if (!after.length && !before.length && !always) return
+    if (leaving && after.some((b) => b.reason !== 'manual' && !before.some((x) => x.reason === b.reason))) throw new RouterError('expired', 'Bawaba is signing out of the router.')
+    // Blocked on the router page, not by us: a pause ending must not undo that.
+    if (after.length && !before.length && session.readAt > (changed.get(mac) ?? 0) && session.snapshot?.devices.some((d) => d.mac === mac && d.blocked)) {
+      before = [{ mac, reason: 'manual', until: null }]
+      after.unshift(...before.filter((b) => !after.some((a) => a.reason === b.reason)))
+    }
+    if (after.length) save(router.id, mac, after)
+    try {
+      await driver.setBlocked(mac, after.length > 0, nameOf(mac))
+    } catch (e) {
+      changed.set(mac, performance.now())
+      if (untouched(e as RouterError)) save(router.id, mac, before)
+      else unsure.set(mac, performance.now())
+      throw e
+    }
+    if (!after.length) save(router.id, mac, [])
+    changed.set(mac, performance.now())
+    unsure.delete(mac)
+  }).finally(wake)
 }
+
+const setReason = (mac: string, reason: Reason, on: boolean, until: number | null = null) =>
+  change(mac, (now) => [...now.filter((b) => b.reason !== reason), ...(on ? [{ mac, reason, until }] : [])])
 
 export async function block(rawMac: string, on: boolean, by?: string) {
   const mac = normMac(rawMac)
-  if (on) protect(mac, by)
-  // Unblocking by hand means "let it back in now", whatever the reason was.
-  else {
+  if (on) {
+    protect(mac, by)
+    await setReason(mac, 'manual', true)
+  } else {
+    // Unblocking by hand means "let it back in now", whatever the reason was.
     const id = session.need().router.id, now = new Date()
+    const held = blocksFor(id).some((b) => b.mac === mac && b.reason === 'allowance')
+    await change(mac, () => [], true)
     const pass = db.prepare('INSERT INTO passes VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET until = excluded.until')
     const running = schedules(id).filter((s) => s.mac === mac && s.enabled && inWindow(s, now))
     if (running.length) pass.run(id, mac, 'schedule', Math.max(...running.map((s) => windowEnd(s, now))))
-    if (blocksFor(id).some((b) => b.mac === mac && b.reason === 'allowance')) pass.run(id, mac, 'allowance', midnightAfter(now))
-    db.prepare("DELETE FROM blocks WHERE router = ? AND mac = ? AND reason != 'manual'").run(id, mac)
+    if (held) pass.run(id, mac, 'allowance', midnightAfter(now))
     db.prepare('UPDATE devices SET seen_ack = 1 WHERE router = ? AND mac = ?').run(id, mac)
   }
-  await setReason(mac, 'manual', on)
   logEvent(session.router!.id, on ? 'blocked' : 'unblocked', { mac, name: nameOf(mac) })
 }
 
@@ -147,21 +180,47 @@ export const priority = (router: string) => setting.get<Priority | null>(`priori
 export async function setPriority(rawMac: string | null, mbps = 0, minutes = 0) {
   const { router, driver } = session.need()
   if (!driver.setLimit) throw new RouterError('unsupported', 'This router cannot limit speed.')
-  const old = priority(router.id)
-  if (old) {
-    for (const [mac, limit] of Object.entries(old.before)) await driver.setLimit(mac, limit)
-    setting.set(`priority:${router.id}`, null)
-    logEvent(router.id, 'priority_off', { mac: old.mac, name: nameOf(old.mac) })
-  }
-  if (rawMac) {
+  // Without a good reading we would not know which limits to put back afterwards.
+  if (rawMac && session.snapshot?.error) throw new RouterError('unreachable', 'Bawaba has no contact with the router right now.')
+  await session.turn(async () => {
+    await endPriority()
+    if (!rawMac) return
+    if (leaving) throw new RouterError('expired', 'Bawaba is signing out of the router.')
     const mac = normMac(rawMac)
     setting.set(`priority:${router.id}`, { mac, mbps, until: Date.now() + minutes * 60_000, before: {} } satisfies Priority)
+    try {
+      await slowTheRest()
+    } catch (e) {
+      await endPriority().catch(() => {}) // what stays behind is put back on the next good reading
+      throw e
+    }
     logEvent(router.id, 'priority_on', { mac, name: nameOf(mac), minutes })
-    await slowTheRest()
-  }
-  wake()
+  }).finally(wake)
 }
-/** Also catches a device that joins while the priority runs. This Mac is left alone so its measurements stay true. */
+/** Give everyone their own limits back. Call it inside a turn. */
+async function endPriority() {
+  const { router, driver } = session.need()
+  const old = priority(router.id)
+  if (!old) return
+  old.until = 0 // whatever happens next, this is over
+  setting.set(`priority:${router.id}`, old)
+  let failed: unknown
+  for (const mac of Object.keys(old.before)) {
+    try {
+      await driver.setLimit!(mac, old.before[mac]!)
+    } catch (e) {
+      failed ??= e
+      if (gone(e)) break // no point in asking for the others, they are put back on the next good reading
+      continue // one refusal must not keep everyone else slow
+    }
+    delete old.before[mac]
+    setting.set(`priority:${router.id}`, old)
+  }
+  if (failed) throw failed
+  setting.set(`priority:${router.id}`, null)
+  logEvent(router.id, 'priority_off', { mac: old.mac, name: nameOf(old.mac) })
+}
+/** Also catches a device that joins while the priority runs. This Mac is left alone so its measurements stay true. Call it inside a turn. */
 async function slowTheRest() {
   const { router, driver } = session.need()
   const p = priority(router.id)
@@ -181,17 +240,55 @@ export async function cutEveryone(on: boolean) {
   const self = devices.find((d) => d.isSelf && d.online)
   if (on && !self) throw new RouterError('invalid', "This Mac isn't in the router's device list, so cutting everyone could cut you off too.")
   const own = ownMacs()
+  const restore = async () => { for (const b of blocksFor(router.id).filter((b) => b.reason === 'everyone')) await setReason(b.mac, 'everyone', false) }
+  // Set before the first cut and cleared after the last restore, so the way back is on screen the whole time.
+  if (on) setting.set(`lockdown:${router.id}`, true)
   if (driver.setLockdown) {
-    await driver.setLockdown(on, self?.mac ?? '')
+    await session.turn(() => driver.setLockdown!(on, self?.mac ?? ''))
   } else if (on) {
-    for (const d of devices.filter((d) => d.online && !own.has(d.mac) && !d.blocked)) await setReason(d.mac, 'everyone', true)
+    try {
+      for (const d of devices.filter((d) => d.online && !own.has(d.mac) && !d.blocked)) await setReason(d.mac, 'everyone', true)
+    } catch (e) {
+      await restore()
+      setting.set(`lockdown:${router.id}`, false)
+      throw e
+    }
   } else {
-    for (const b of blocksFor(router.id).filter((b) => b.reason === 'everyone')) await setReason(b.mac, 'everyone', false)
+    await restore()
   }
-  setting.set(`lockdown:${router.id}`, on)
+  if (!on) setting.set(`lockdown:${router.id}`, false)
   logEvent(router.id, on ? 'everyone_cut' : 'everyone_restored', {})
   wake()
 }
+
+/**
+ * Before Bawaba stops watching this router: undo whatever only Bawaba would have ended, then go. A block set by hand stays.
+ * `go` hears what could not be undone. Its record is kept, so signing in again finishes the job.
+ */
+export async function leave<T>(go: (left: { mac: string; name: string }[], why: unknown) => Promise<T>, which: (reason: Reason) => boolean = (r) => r !== 'manual', maxMs = Infinity): Promise<T> {
+  leaving = true
+  try {
+    let why: unknown
+    const left = new Map<string, string>()
+    if (session.driver && session.router && !session.snapshot?.error) {
+      const id = session.router.id, began = performance.now()
+      const todo = blocksFor(id).filter((b) => which(b.reason))
+      for (const b of todo) {
+        const name = nameOf(b.mac)
+        if (gone(why) || performance.now() - began > maxMs) { left.set(b.mac, name); continue }
+        await setReason(b.mac, b.reason, false).catch((e) => { why ??= e; left.set(b.mac, name) })
+      }
+      if (which('everyone') && !session.driver?.setLockdown && !left.size) setting.set(`lockdown:${id}`, false)
+      if (priority(id) && !gone(why) && performance.now() - began <= maxMs) await session.turn(endPriority).catch((e) => { why ??= e })
+      for (const mac of Object.keys(priority(id)?.before ?? {})) left.set(mac, nameOf(mac))
+    }
+    return await go([...left].map(([mac, name]) => ({ mac, name })), why)
+  } finally {
+    leaving = false
+  }
+}
+/** Things with an end time. */
+export const timed = (r: Reason) => r === 'pause' || r === 'kick'
 
 /** Is `at` inside the window? Windows may cross midnight; the day is the one the window starts on. */
 export function inWindow(s: Pick<Schedule, 'days' | 'start' | 'stop'>, at: Date): boolean {
@@ -216,34 +313,49 @@ everyPoll(async () => {
   if (!session.driver || !session.router || session.snapshot?.error) return
   const id = session.router.id
   const now = Date.now()
+  /** One refused change must not stop the rest. With the router gone there is no point in going on. */
+  const each = async (what: string, f: () => Promise<unknown>) => {
+    try { await f() } catch (e) {
+      if (gone(e)) throw e
+      console.error(`${what}:`, (e as Error).message)
+    }
+  }
+  for (const [mac, at] of unsure) {
+    if (session.readAt <= at) continue
+    unsure.delete(mac)
+    // The router says it is not blocked, so no reason holds. What is still due is applied again below. A change that got
+    // halfway may have left a rule behind a filter that is off, so it is taken off the list too.
+    if (!session.snapshot?.devices.some((d) => d.mac === mac && d.blocked)) await each('block', () => change(mac, () => [], true))
+  }
   const p = priority(id)
-  if (p && p.until <= now) await setPriority(null)
-  else if (p) await slowTheRest()
-  if (!session.driver.setBlocked) return
+  if (p) await each('priority', () => session.turn(p.until <= now ? endPriority : slowTheRest))
+  if (!session.driver?.setBlocked) return
   for (const b of blocksFor(id)) {
     if (b.until === null || b.until > now) continue
-    await setReason(b.mac, b.reason, false)
-    if (b.reason !== 'pause') continue
-    logEvent(id, 'pause_ended', { mac: b.mac, name: nameOf(b.mac) })
-    notify('back', { name: nameOf(b.mac) }, 'devices')
+    await each('pause', async () => {
+      await setReason(b.mac, b.reason, false)
+      if (b.reason !== 'pause') return
+      logEvent(id, 'pause_ended', { mac: b.mac, name: nameOf(b.mac) })
+      notify('back', { name: nameOf(b.mac) }, 'devices')
+    })
   }
   db.prepare('DELETE FROM passes WHERE until <= ?').run(now)
   const due = dueNow(id, new Date(now))
   for (const reason of ['schedule', 'allowance'] as const) {
     const held = new Set(blocksFor(id).filter((b) => b.reason === reason).map((b) => b.mac))
-    for (const mac of due[reason]) if (!held.has(mac)) {
+    for (const mac of due[reason]) if (!held.has(mac)) await each(reason, async () => {
       await setReason(mac, reason, true)
       logEvent(id, `${reason}_on`, { mac, name: nameOf(mac) })
       if (reason === 'allowance') notify('allowance', { name: nameOf(mac) }, 'devices')
-    }
-    for (const mac of held) if (!due[reason].has(mac)) { await setReason(mac, reason, false); logEvent(id, `${reason}_off`, { mac, name: nameOf(mac) }) }
+    })
+    for (const mac of held) if (!due[reason].has(mac)) await each(reason, async () => { await setReason(mac, reason, false); logEvent(id, `${reason}_off`, { mac, name: nameOf(mac) }) })
   }
   if (door(id) === 'ask') {
     const own = ownMacs(), held = new Set(blocksFor(id).map((b) => b.mac))
-    for (const d of session.snapshot?.devices ?? []) if (d.isNew && d.online && !own.has(d.mac) && !held.has(d.mac)) {
+    for (const d of session.snapshot?.devices ?? []) if (d.isNew && d.online && !own.has(d.mac) && !held.has(d.mac)) await each('door', async () => {
       await setReason(d.mac, 'door', true)
       logEvent(id, 'door_held', { mac: d.mac, name: nameOf(d.mac) })
       notify('door', { name: nameOf(d.mac) }, 'devices')
-    }
+    })
   }
 })

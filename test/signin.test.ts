@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { RouterHttp } from '../server/drivers/http.ts'
+import { huaweiOnt, type HuaweiOnt } from '../server/drivers/huawei-ont.ts'
+import { fakeHuawei, PHONE, RIGHT, TV } from './fake-huawei.ts'
+
+process.env.BAWABA_DATA = mkdtempSync(join(tmpdir(), 'bawaba-'))
+const access = await import('../server/access.ts')
+const { call } = await import('../server/calls.ts')
+const { db, setting } = await import('../server/db.ts')
+const { api } = await import('../server/api.ts')
+const { RouterError } = await import('../server/drivers/types.ts')
+const { pinFor, runJobs, session } = await import('../server/session.ts')
+const post = (path: string, body = {}) => (api[`POST ${path}`] as (a: object, who: object) => Promise<unknown>)(body, {})
+const more = (...ends: string[]) => ends.map((x) => ({ mac: `AA:BB:CC:DD:EE:${x}`, ip: `192.168.1.1${x}`, port: 'SSID5', online: true, name: `d${x}` }))
+
+/** The whole server above a fake DN8245V-56: real driver, real records, real timers. */
+async function home(t: TestContext) {
+  for (const x of ['blocks', 'schedules', 'allowances', 'passes', 'usage', 'devices', 'settings', 'events']) db.exec(`DELETE FROM ${x}`)
+  setting.set('notifications', false)
+  const { state: router, server } = fakeHuawei()
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const driver = huaweiOnt.create(new RouterHttp('127.0.0.1', { secure: false, port: (server.address() as { port: number }).port })) as HuaweiOnt
+  await driver.login(RIGHT)
+  session.driver = driver
+  session.router = { id: 'r', host: '127.0.0.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, pin: null, username: null, last_used: 0 }
+  t.after(() => { session.driver = null; session.router = null; session.snapshot = null; server.close() })
+  const round = async () => { await session.poll(); await runJobs() }
+  await round()
+  const pass = (ms: number) => { t.mock.timers.reset(); t.mock.timers.enable({ apis: ['Date'], now: Date.now() + ms }) }
+  return { router, driver, round, pass }
+}
+const offline = (r: { wifiFilter: { rules: { mac: string }[] }; lanFilter: { rules: { mac: string }[] } }) => [...new Set([...r.wifiFilter.rules, ...r.lanFilter.rules].map((x) => x.mac))].sort()
+
+test('signing in and leaving the app open changes nothing on the router', async (t) => {
+  const { router, round } = await home(t)
+  const as = () => JSON.stringify([router.wifiFilter, router.lanFilter, router.qos])
+  const before = as()
+  for (let i = 0; i < 12; i++) await round()
+  await access.leave(async () => {})
+  await session.disconnect()
+  assert.deepEqual(router.writes, [])
+  assert.equal(as(), before)
+  assert.equal(router.logins, 1)
+})
+
+test('a pause ends by itself even when the router was away at that moment', async (t) => {
+  const { router, round, pass } = await home(t)
+  await access.pause(PHONE, 10)
+  assert.deepEqual(offline(router), [PHONE])
+  pass(11 * 60_000)
+  router.hangUp = true
+  await session.poll()
+  await runJobs().catch(() => {})
+  router.hangUp = false
+  await round()
+  assert.deepEqual(offline(router), [])
+  assert.deepEqual(access.blocksFor('r'), [])
+})
+
+test('a lost answer never leaves a device cut off with nothing to lift it', async (t) => {
+  const { router, round, pass } = await home(t)
+  router.dropReplyTo = 3 // the filter is switched on, the answer never arrives
+  await assert.rejects(access.pause(PHONE, 10), { code: 'unreachable' })
+  await round()
+  assert.equal(offline(router).length, access.blocksFor('r').length) // the record agrees with the router either way
+  pass(11 * 60_000)
+  await round()
+  assert.deepEqual(offline(router), [])
+})
+
+test('a failed unblock keeps its reason, so the end of the pause still lifts it', async (t) => {
+  const { router, round, pass } = await home(t)
+  await access.pause(PHONE, 10)
+  router.hangUp = true
+  await assert.rejects(access.block(PHONE, false), { code: 'unreachable' })
+  assert.equal(access.blocksFor('r').length, 1)
+  router.hangUp = false
+  pass(11 * 60_000)
+  await round()
+  assert.deepEqual(offline(router), [])
+})
+
+test('a pause on a device blocked on the router page does not unblock it', async (t) => {
+  const { router, round, pass } = await home(t)
+  router.wifiFilter = { on: true, allow: false, rules: [{ path: 'wifi.own', ssid: 'SSID-5', name: 'phone', mac: PHONE }] }
+  pass(60_000)
+  await round()
+  await access.pause(PHONE, 10)
+  pass(11 * 60_000)
+  await round()
+  assert.deepEqual(offline(router), [PHONE])
+})
+
+test('one refused bedtime does not stop the others', async (t) => {
+  const { router, round } = await home(t)
+  router.wifiFilter = { on: true, allow: false, rules: Array.from({ length: 8 }, (_, i) => ({ path: `wifi.x${i}`, ssid: 'SSID-5', name: `d${i}`, mac: `AA:BB:CC:DD:FF:0${i}` })) }
+  for (const mac of [PHONE, TV]) db.prepare("INSERT INTO schedules (router, mac, days, start, stop) VALUES ('r', ?, '0123456', 0, 0)").run(mac)
+  await round()
+  assert.ok(!offline(router).includes(PHONE)) // the Wi-Fi list is full
+  assert.ok(offline(router).includes(TV)) // the cable list is not
+})
+
+test('cutting everyone is all or nothing', async (t) => {
+  const { router, round, pass } = await home(t)
+  router.devices.push({ mac: 'AA:BB:CC:DD:EE:03', ip: '192.168.1.4', port: 'SSID1', online: true, name: 'tablet' })
+  await round()
+  session.snapshot!.devices.push({ mac: 'AA:BB:CC:DD:EE:0A', online: true, isSelf: true } as never)
+  router.refuseWrite = 5
+  await assert.rejects(access.cutEveryone(true))
+  assert.deepEqual(offline(router), [])
+  assert.deepEqual(access.blocksFor('r'), [])
+  pass(0)
+})
+
+test('signing out lifts what only Bawaba would have lifted, and keeps blocks set by hand', async (t) => {
+  const { router, round, pass } = await home(t)
+  router.devices[1]!.online = true
+  await access.block(TV, true)
+  await access.pause(PHONE, 60)
+  await access.leave(async () => {})
+  assert.deepEqual(offline(router), [TV])
+  pass(60_000)
+  await round()
+})
+
+test('priority gives every device its own limit back', async (t) => {
+  const { router, round, pass } = await home(t)
+  router.devices[1]!.online = true
+  await call('setLimit', { mac: TV, downMbps: 20 })
+  pass(60_000)
+  await round()
+  await access.setPriority(PHONE, 5, 30)
+  const tv = async () => (await session.driver!.devices()).find((d) => d.mac === TV)!.limitDownMbps
+  assert.equal(await tv(), 5)
+  await access.setPriority(null)
+  assert.equal(await tv(), 20)
+  assert.equal(access.priority('r'), null)
+})
+
+test('a reading in the middle of a change does not spoil it', async (t) => {
+  const { router } = await home(t)
+  router.delayMs = 3
+  await Promise.all([access.block(PHONE, true), session.poll(), session.poll(), call('setLimit', { mac: TV, downMbps: 8 })])
+  assert.deepEqual(offline(router), [PHONE])
+  for (const w of router.writes) assert.equal(w.form.get('x.X_HW_Token'), w.issued)
+})
+
+test('allowing a device and then pausing it right away still ends', async (t) => {
+  const { router, round, pass } = await home(t)
+  await access.block(PHONE, true)
+  await round()
+  await access.block(PHONE, false)
+  await access.pause(PHONE, 10) // the last reading still says blocked
+  assert.deepEqual(access.blocksFor('r').map((b) => b.reason), ['pause'])
+  pass(11 * 60_000)
+  await round()
+  assert.deepEqual(offline(router), [])
+})
+
+test('a change whose answer and undo are both lost still ends', async (t) => {
+  const { router, driver, round, pass } = await home(t)
+  router.lanFilter.on = true // one write is the whole block, and the last reading is seconds old
+  const ask = driver.http.request.bind(driver.http)
+  let down = false
+  driver.http.request = async (path, o) => {
+    if (down) throw new RouterError('unreachable', 'down')
+    const r = await ask(path, o)
+    if (path.includes('add.cgi')) { down = true; throw new RouterError('unreachable', 'the answer was lost') }
+    return r
+  }
+  await assert.rejects(access.pause(TV, 10), { code: 'unreachable' })
+  down = false
+  await round()
+  assert.deepEqual(offline(router), [TV])
+  assert.deepEqual(access.blocksFor('r').map((b) => b.reason), ['pause'])
+  pass(11 * 60_000)
+  await round()
+  assert.deepEqual(offline(router), [])
+})
+
+for (const on of [true, false]) test(`losing the session halfway through a pause leaves nothing behind (filter ${on ? 'on' : 'off'})`, async (t) => {
+  const { router, driver, round, pass } = await home(t)
+  router.wifiFilter.on = on
+  const write = driver.write.bind(driver)
+  let n = 0
+  driver.write = async (...a: Parameters<typeof write>) => { await write(...a); if (++n === 2) router.kickOut() }
+  await assert.rejects(access.pause(PHONE, 10), { code: 'session_busy' })
+  assert.equal(offline(router).length, 1) // both rules are in, and Bawaba is locked out
+  pass(3 * 60_000)
+  for (let i = 0; i < 2; i++) await round()
+  assert.equal(offline(router).length, access.blocksFor('r').length)
+  pass(11 * 60_000)
+  for (let i = 0; i < 2; i++) await round()
+  assert.deepEqual(router.wifiFilter.rules, [])
+  assert.deepEqual(access.blocksFor('r'), [])
+})
+
+test('a filter page that fails to load is not taken for an empty one', async (t) => {
+  const { router, round, pass } = await home(t)
+  await access.pause(PHONE, 10)
+  router.broken = ['wlanmacfilter.asp']
+  await assert.rejects(access.block(PHONE, false))
+  assert.deepEqual(access.blocksFor('r').map((b) => b.reason), ['pause'])
+  router.broken = []
+  pass(11 * 60_000)
+  await round()
+  assert.deepEqual(offline(router), [])
+})
+
+test('signing out during a bedtime lets everyone back and cuts nobody again', async (t) => {
+  const { router, round } = await home(t)
+  router.wifiFilter.on = true
+  router.devices.push(...more('03', '04', '05'))
+  await round()
+  for (const d of more('03', '04', '05')) db.prepare("INSERT INTO schedules (router, mac, days, start, stop) VALUES ('r', ?, '0123456', 0, 0)").run(d.mac)
+  await runJobs()
+  assert.equal(offline(router).length, 3)
+  router.delayMs = 15
+  assert.deepEqual(await post('/disconnect'), { left: [] })
+  await new Promise((r) => setTimeout(r, 400))
+  assert.deepEqual(offline(router), [])
+  assert.equal(session.driver, null)
+})
+
+test('a refused change never traps the owner: signing out works and says who is left, forgetting waits', async (t) => {
+  const { router, driver } = await home(t)
+  await access.pause(PHONE, 10)
+  const real = driver.setBlocked.bind(driver)
+  driver.setBlocked = async () => { throw new RouterError('rejected', 'no') }
+  await assert.rejects(post('/forget', { id: 'r' }), { code: 'rejected' })
+  assert.equal(access.blocksFor('r').length, 1)
+  assert.deepEqual(await post('/disconnect'), { left: ['phone'] })
+  assert.equal(session.driver, null)
+  assert.deepEqual(offline(router), [PHONE])
+  assert.equal(access.blocksFor('r').length, 1) // the next sign-in lifts it
+  driver.setBlocked = real
+})
+
+test('one refused restore after a priority does not keep the others slow', async (t) => {
+  const { router, driver, round, pass } = await home(t)
+  router.devices.push(...more('03', '04'))
+  pass(60_000)
+  await round()
+  await access.setPriority(TV, 2, 10)
+  assert.equal(router.qos.rules.length, 3)
+  const real = driver.setLimit.bind(driver)
+  driver.setLimit = async (mac, limit) => { if (mac === PHONE) throw new RouterError('rejected', 'no'); return real(mac, limit) }
+  await assert.rejects(access.setPriority(null), { code: 'rejected' })
+  assert.deepEqual(router.qos.rules.map((r) => r.dst), [PHONE])
+  driver.setLimit = real
+  await round()
+  assert.deepEqual(router.qos.rules, [])
+  assert.equal(access.priority('r'), null)
+})
+
+test('a router known by its hardware address keeps that check when it learns HTTPS', () => {
+  assert.equal(pinFor('mac:1', false, 'mac:1'), 'mac:1')
+  assert.equal(pinFor(undefined, false, 'mac:1'), 'mac:1')
+  assert.equal(pinFor('mac:1', true, 'mac:1'), undefined) // the certificate takes over
+  assert.equal(pinFor('AB:CD', true, null), 'AB:CD')
+  for (const [pin, secure, hardware] of [['mac:1', true, 'mac:2'], ['mac:1', false, null], ['AB:CD', false, 'mac:1']] as const) assert.throws(() => pinFor(pin, secure, hardware), { code: 'cert_changed' })
+})

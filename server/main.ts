@@ -2,6 +2,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { api, MAC_ONLY, OPEN_WHILE_LOCKED } from './api.ts'
+import { leave, timed } from './access.ts'
 import { appLock } from './applock.ts'
 import { prune } from './db.ts'
 import { RouterError } from './drivers/types.ts'
@@ -132,6 +133,19 @@ if (import.meta.main) {
   startNative(PORT + 1, `http://localhost:${PORT}`)
   startPhone(answer(true))
   const last = savedRouters()[0]
-  if (last) session.connectSaved(last.id).then(() => console.log(`Signed in to ${last.model}`), (e) => console.log(`Not signed in: ${e.message}`))
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { session.disconnect().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref() })
+  // A pause that ran out while Bawaba was closed still has to be lifted, so a router that is not there yet is tried again.
+  const resume = (id: string) => void session.connectSaved(id).then(() => console.log('Signed in to the router.'), (e: RouterError) => {
+    console.log(`Not signed in: ${e.message}`)
+    const signIns = session.signIns // someone who signs in and out again meanwhile wants to stay out
+    if (['unreachable', 'session_busy'].includes(e.code)) setTimeout(() => { if (!session.driver && session.signIns === signIns && savedRouters().some((r) => r.id === id)) resume(id) }, 120_000).unref()
+  })
+  if (last) resume(last.id)
+  // Nobody would end a pause or a priority after this, so they end now. Blocks and bedtimes stay as they are.
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
+    const { driver } = session
+    leave(() => session.disconnect(), timed, 5_000).finally(() => process.exit(0))
+    // Signing out always gets its turn: a session left open keeps everyone out of the router page, and Bawaba too.
+    setTimeout(() => void driver?.logout().catch(() => {}), 7_000).unref()
+    setTimeout(() => process.exit(0), 10_000).unref()
+  })
 }

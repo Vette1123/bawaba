@@ -32,6 +32,13 @@ const num = (s: string | undefined) => {
   const n = Number(String(s ?? '').replace('%', '').trim())
   return s && Number.isFinite(n) ? n : undefined
 }
+/** Did `at` happen in the last `ms`? A clock set back counts as no, so nothing waits for it to catch up. */
+const within = (at: number, ms: number) => { const d = Date.now() - at; return d >= 0 && d < ms }
+const MAC = /^([0-9a-f]{2}[:-]?){6}$/i
+/** The router keeps signal levels in tenths of a dB and divides them on its own page. */
+const tenths = (n: number | undefined) => (n === undefined ? undefined : n / 10)
+/** This router has no such page. A page that only failed to load says nothing about what is on it. */
+const absent = (e: RouterError) => { if (e.code === 'unsupported' && Number(e.detail.status) < 500) return null; throw e }
 const safeName = (s: string) => s.replace(/[^\w .-]/g, '').slice(0, 31) || 'Device'
 const ssidBand = (inst: string): Band => (Number(inst) >= 5 ? '5' : '2.4')
 
@@ -39,6 +46,14 @@ export class HuaweiOnt implements Driver {
   readonly family = 'huawei-ont'
   http: RouterHttp
   #creds: Credentials | null = null
+  #signingIn: Promise<void> | null = null
+  #signedInAt = 0
+  #session = 0
+  /** Since when someone else is using the router's one session. */
+  #heldAt = 0
+  /** Pages this account may not open. The router answers 403 for these exactly as it does for a lost session. */
+  #denied = new Set<string>()
+  #rules: { at: number; blocked: Map<string, string>; limits: Map<string, { down?: number; up?: number }> } | null = null
 
   constructor(http: RouterHttp) {
     this.http = http
@@ -47,9 +62,11 @@ export class HuaweiOnt implements Driver {
   // ---- session
 
   async login(c: Credentials) {
-    this.#creds = null
-    const lock = await this.lockState()
-    if (lock.lockedSec > 0) throw new RouterError('locked', 'Too many wrong passwords. The router is locked for now.', { seconds: lock.lockedSec })
+    const worked = c.known || c === this.#creds // this password was accepted before
+    const before = await this.lockState()
+    if (before.lockedSec > 0) throw new RouterError('locked', 'Too many wrong passwords. The router is locked for now.', { seconds: before.lockedSec })
+    // Someone is already mistyping it. An automatic try must never be the one that locks the router.
+    if (worked && before.attemptsLeft < 2) throw this.#busy()
     const token = (await this.http.request('/asp/GetRandCount.asp', { method: 'POST', form: '' })).text.trim()
     this.http.cookies.clear()
     this.http.cookies.set('Cookie', 'body:Language:english:id=-1')
@@ -59,10 +76,31 @@ export class HuaweiOnt implements Driver {
     if (!/sid=/.test(this.http.cookies.get('Cookie') ?? '')) {
       this.http.cookies.clear()
       const after = await this.lockState()
+      // Refused without counting a miss: the password is fine, another admin holds the session.
+      const counted = !after.counts || after.attemptsLeft < before.attemptsLeft
+      if (worked && !after.lockedSec && !counted) throw this.#busy()
+      this.#creds = null
       if (after.lockedSec > 0) throw new RouterError('locked', 'Wrong username or password, and the router is now locked.', { seconds: after.lockedSec })
-      throw new RouterError('bad_credentials', 'Wrong username or password.', { attemptsLeft: after.attemptsLeft })
+      throw new RouterError('bad_credentials', 'Wrong username or password.', { attemptsLeft: after.attemptsLeft, counted })
     }
     this.#creds = c
+    this.#signedInAt = Date.now()
+    this.#session++
+    this.#denied.clear()
+  }
+
+  #busy() {
+    if (!within(this.#heldAt, 120_000)) this.#heldAt = Date.now() // asking again does not push the return back
+    return new RouterError('session_busy', 'Someone else is signed in to the router. Bawaba will try again in two minutes.')
+  }
+
+  /** One sign-in however many requests notice the lost session, and never a tug of war with a person on the router's own page. */
+  #again() {
+    return (this.#signingIn ??= (async () => {
+      if (!this.#creds) throw new RouterError('expired', 'Not signed in to the router.')
+      if (within(this.#heldAt, 120_000) || within(this.#signedInAt, 30_000)) throw this.#busy()
+      await this.login(this.#creds)
+    })().finally(() => { this.#signingIn = null }))
   }
 
   async lockState() {
@@ -70,6 +108,8 @@ export class HuaweiOnt implements Driver {
     return {
       lockedSec: Number(v.LockLeftTime ?? 0),
       attemptsLeft: Math.max(0, Number(v.errloginlockNum ?? 3) - Number(v.LoginTimes ?? 0)),
+      /** Without its counter of misses, every refusal has to be taken for one. */
+      counts: v.LoginTimes !== undefined,
     }
   }
 
@@ -87,16 +127,33 @@ export class HuaweiOnt implements Driver {
 
   /** Authenticated request. Signs in again once if the router dropped the session, never retrying a refused password. */
   async page(path: string, form?: Record<string, string> | '', headers?: Record<string, string>): Promise<string> {
+    const name = path.split('?')[0]!
     if (!this.#creds) throw new RouterError('expired', 'Not signed in to the router.')
+    const closed = () => new RouterError('unsupported', `The router does not open ${name} for this account.`, { status: 403 })
+    if (this.#denied.has(name)) throw closed()
     const send = () => this.http.request(path, form === undefined ? { headers } : { method: 'POST', form, headers })
+    await this.#signingIn
+    const session = this.#session
     let r = await send()
-    if (this.#expired(r)) {
-      await this.login(this.#creds)
-      r = await send()
-      if (this.#expired(r)) throw new RouterError('expired', `The router refused ${path.split('?')[0]}.`)
+    if (r.status === 403 && (await this.#alive()) && session === this.#session) {
+      r = await send() // one stray refusal must not close a page for good
+      if (r.status === 403 && session === this.#session) {
+        this.#denied.add(name)
+        throw closed()
+      }
     }
-    if (r.status >= 400) throw new RouterError('unsupported', `The router has no ${path.split('?')[0]} page.`, { status: r.status })
+    if (this.#expired(r)) {
+      if (session === this.#session) await this.#again()
+      r = await send()
+      if (this.#expired(r)) throw new RouterError('expired', `The router refused ${name}.`)
+    }
+    if (r.status >= 400) throw new RouterError('unsupported', `The router has no ${name} page.`, { status: r.status })
     return r.text
+  }
+
+  /** The session still opens a page every account can see, so a 403 elsewhere is about that page. */
+  async #alive() {
+    return !this.#expired(await this.http.request(PAGE.devices, { method: 'POST', form: '' }))
   }
 
   #token(html: string) {
@@ -109,11 +166,15 @@ export class HuaweiOnt implements Driver {
     if (!/^[0-9a-f]{16,}$/i.test(token)) throw new RouterError('rejected', 'The router did not issue a write token.')
     const query = [...Object.entries(targets).map(([k, v]) => `${k}=${v}`), `RequestFile=${page}`].join('&')
     const dir = page.slice(0, page.lastIndexOf('/'))
+    this.#rules = null // before asking: a change whose answer gets lost may still have happened
     const r = await this.http.request(`/${dir}/${verb}.cgi?${query}`, {
       form: { ...fields, 'x.X_HW_Token': token },
       headers: { Referer: `${this.http.origin}/${page}` },
       timeoutMs: 35_000,
     })
+    if (/function GetRandCnt|\/login\.asp/.test(r.text.slice(0, 6000)) || (r.status === 302 && /login/i.test(String(r.headers.location)))) {
+      throw new RouterError('expired', 'The router signed Bawaba out before it took the change.')
+    }
     const err = r.text.match(/err(?:or)?Code\s*=\s*['"]?(0x[0-9a-f]+|\d+)/i)?.[1]
     if (r.status >= 400 || (err && Number(err) !== 0)) {
       throw new RouterError('rejected', 'The router rejected the change.', { status: r.status, code: err })
@@ -135,13 +196,17 @@ export class HuaweiOnt implements Driver {
   async devices(): Promise<Device[]> {
     const users = objects(await this.page(PAGE.devices, ''), 'USERDevice', 'USERDeviceNew')
     const stations = new Map(objects(await this.page(PAGE.stations, ''), 'stAssociatedDevice')
-      .filter((a) => /^([0-9a-f]{2}[:-]?){6}$/i.test(a[1] ?? ''))
+      .filter((a) => MAC.test(a[1] ?? ''))
       .map((a) => [normMac(a[1]!), a]))
-    const blocked = await this.#blockedMacs()
-    const limits = await this.#limits().catch(() => new Map<string, { down?: number; up?: number }>())
+    // These three pages rarely change and are slow to build, so the weak router gets asked twice a minute, or right after a change.
+    if (!this.#rules || !within(this.#rules.at, 30_000)) {
+      const blocked = await this.#blockedMacs()
+      this.#rules = { blocked, limits: (await this.#limits().catch(absent)) ?? new Map(), at: Date.now() }
+    }
+    const { blocked, limits } = this.#rules
     const out = new Map<string, Device>()
     for (const a of users) {
-      if (!/^([0-9a-f]{2}[:-]?){6}$/i.test(a[2] ?? '')) continue
+      if (!MAC.test(a[2] ?? '')) continue
       const mac = normMac(a[2]!)
       const st = stations.get(mac)
       const inst = st?.[0]?.match(/WLANConfiguration\.(\d+)/)?.[1] ?? a[3]?.match(/^SSID(\d+)/)?.[1]
@@ -170,8 +235,8 @@ export class HuaweiOnt implements Driver {
       kind: 'dsl', up: /up|showtime/i.test(a[1] ?? '') || (num(a[3]) ?? 0) > 0,
       upKbps: num(a[2]), downKbps: num(a[3]),
       maxUpKbps: pick(/up.*max/i), maxDownKbps: pick(/down.*max/i),
-      snrUpDb: pick(/up.*(snr|noise|margin)/i), snrDownDb: pick(/down.*(snr|noise|margin)/i),
-      attenuationUpDb: pick(/up.*atten/i), attenuationDownDb: pick(/down.*atten/i),
+      snrUpDb: tenths(pick(/up.*(snr|noise|margin)/i)), snrDownDb: tenths(pick(/down.*(snr|noise|margin)/i)),
+      attenuationUpDb: tenths(pick(/up.*atten/i)), attenuationDownDb: tenths(pick(/down.*atten/i)),
     }
   }
 
@@ -189,10 +254,14 @@ export class HuaweiOnt implements Driver {
     const v = vars(t)
     const wifi = page === PAGE.wifiFilter
     return {
+      page, wifi, target: `${SEC}.${wifi ? 'WLANMacFilter' : 'MacFilter'}`,
+      /** The page really told us its state, so acting on it is not a guess. */
+      understood: /^[01]$/.test(v.enableFilter ?? '') && /^[01]$/.test(v.Mode ?? ''),
       enabled: v.enableFilter === '1',
       allowMode: v.Mode === '1',
-      rules: objects(t, 'stMacFilter').filter((a) => a.length >= 3).map((a) => ({
-        path: a[0]!, ssid: wifi ? a[1]! : '', name: (wifi ? a[2] : a[2]) ?? '', mac: normMac((wifi ? a[3] : a[1]) ?? ''),
+      // The page's own script also builds blank rows for its form.
+      rules: objects(t, 'stMacFilter').filter((a) => MAC.test((wifi ? a[3] : a[1]) ?? '')).map((a) => ({
+        path: a[0]!, ssid: wifi ? a[1]! : '', name: a[2] ?? '', mac: normMac((wifi ? a[3] : a[1])!),
       })),
     }
   }
@@ -200,7 +269,7 @@ export class HuaweiOnt implements Driver {
   async #blockedMacs() {
     const out = new Map<string, string>()
     for (const page of [PAGE.wifiFilter, PAGE.lanFilter]) {
-      const f = await this.#filter(page).catch((e) => { if (e.code === 'unsupported') return null; throw e })
+      const f = await this.#filter(page).catch(absent)
       if (f?.enabled && !f.allowMode) for (const r of f.rules) out.set(r.mac, r.name)
     }
     return out
@@ -208,36 +277,50 @@ export class HuaweiOnt implements Driver {
 
   async setBlocked(rawMac: string, blocked: boolean, name: string) {
     const mac = normMac(rawMac)
-    const wired = blocked && (await this.devices()).find((d) => d.mac === mac)?.band === 'lan'
-    if (!blocked || !wired) await this.#applyFilter(PAGE.wifiFilter, `${SEC}.WLANMacFilter`, mac, blocked, name)
-    if (!blocked || wired) await this.#applyFilter(PAGE.lanFilter, `${SEC}.MacFilter`, mac, blocked, name)
-  }
-
-  async #applyFilter(page: string, target: string, mac: string, blocked: boolean, name: string) {
-    const wifi = page === PAGE.wifiFilter
-    const right = wifi ? 'WlanMacFilterRight' : 'MacFilterRight'
-    let f = await this.#filter(page)
-    const mine = f.rules.filter((r) => r.mac === mac)
     if (!blocked) {
-      if (!mine.length) return
-      await this.write('del', page, { x: target }, Object.fromEntries(mine.map((r) => [r.path, ''])))
-      f = await this.#filter(page)
-      if (f.rules.some((r) => r.mac === mac)) throw new RouterError('rejected', 'The router still lists this device as blocked.')
+      for (const page of [PAGE.wifiFilter, PAGE.lanFilter]) await this.#unlist(page, (r) => r.mac === mac)
       return
     }
-    if (f.enabled && f.allowMode) throw new RouterError('rejected', 'The router filter is in allow-list mode, so blocking one device would do the opposite.')
-    for (const ssid of wifi ? MAIN_SSIDS.map((i) => `SSID-${i}`) : ['']) {
-      if (mine.some((r) => r.ssid === ssid)) continue
-      if (f.rules.filter((r) => r.ssid === ssid).length >= MAX_BLOCKED) {
+    const band = (await this.devices()).find((d) => d.mac === mac)?.band ?? 'unknown'
+    const pages = band === 'lan' ? [PAGE.lanFilter] : band === 'unknown' ? [PAGE.wifiFilter, PAGE.lanFilter] : [PAGE.wifiFilter]
+    // Everything is checked before the first write, so a refusal leaves the router as it was.
+    const plan = []
+    for (const page of pages) {
+      const f = await this.#filter(page)
+      if (!f.understood) throw new RouterError('rejected', 'Bawaba could not read this router\'s device filter, so it changed nothing.', { why: 'unread' })
+      if (f.allowMode) throw new RouterError('rejected', 'The router\'s device filter is set to let in only the devices on its list. Blocking one now could cut off everyone else, so nothing was changed.', { why: 'allow_list' })
+      const asleep = f.enabled ? undefined : f.rules.find((r) => r.mac !== mac)
+      if (asleep) throw new RouterError('rejected', `The router's device filter is off but still lists ${asleep.name || asleep.mac}. Turning it on would cut that device too, so nothing was changed. Clear the old list on the router page first.`, { why: 'sleeping_block', name: asleep.name || asleep.mac })
+      const slots = (f.wifi ? MAIN_SSIDS.map((i) => `SSID-${i}`) : ['']).filter((ssid) => !f.rules.some((r) => r.mac === mac && r.ssid === ssid))
+      if (slots.some((ssid) => f.rules.filter((r) => r.ssid === ssid).length >= MAX_BLOCKED)) {
         throw new RouterError('limit_reached', `This router blocks at most ${MAX_BLOCKED} devices. Unblock one first.`, { max: MAX_BLOCKED })
       }
-      await this.write('add', page, { x: target }, wifi
-        ? { 'x.SourceMACAddress': mac, 'x.DeviceName': safeName(name), 'x.SSIDName': ssid, 'x.Enable': '1' }
-        : { 'x.SourceMACAddress': mac, 'x.DeviceAlias': safeName(name) })
+      plan.push({ f, slots })
     }
-    if (!f.enabled) await this.write('set', page, { x: SEC }, { [`x.${right}`]: '1' })
-    f = await this.#filter(page)
-    if (!f.enabled || !f.rules.some((r) => r.mac === mac)) throw new RouterError('rejected', 'The router accepted the block but did not save it.')
+    try {
+      for (const { f, slots } of plan) {
+        for (const ssid of slots) {
+          await this.write('add', f.page, { x: f.target }, f.wifi
+            ? { 'x.SourceMACAddress': mac, 'x.DeviceName': safeName(name), 'x.SSIDName': ssid, 'x.Enable': '1' }
+            : { 'x.SourceMACAddress': mac, 'x.DeviceAlias': safeName(name) })
+        }
+        if (!f.enabled) await this.write('set', f.page, { x: SEC }, { [`x.${f.wifi ? 'WlanMacFilterRight' : 'MacFilterRight'}`]: '1' })
+        const now = await this.#filter(f.page)
+        if (!now.enabled || !now.rules.some((r) => r.mac === mac)) throw new RouterError('rejected', 'The router accepted the block but did not save it.')
+      }
+    } catch (e) {
+      const had = new Set(plan.flatMap(({ f }) => f.rules.map((r) => r.path)))
+      for (const { f } of plan) await this.#unlist(f.page, (r) => r.mac === mac && !had.has(r.path)).catch(() => {})
+      throw e
+    }
+  }
+
+  async #unlist(page: string, which: (r: { mac: string; path: string }) => boolean) {
+    const f = await this.#filter(page).catch(absent)
+    const gone = f?.rules.filter(which) ?? []
+    if (!gone.length) return
+    await this.write('del', page, { x: f!.target }, Object.fromEntries(gone.map((r) => [r.path, ''])))
+    if ((await this.#filter(page)).rules.some(which)) throw new RouterError('rejected', 'The router still lists this device as blocked.')
   }
 
   // ---- speed limits
@@ -246,9 +329,11 @@ export class HuaweiOnt implements Driver {
     const t = await this.page(PAGE.qos)
     const band = objects(t, 'QosSmartEnableInfo')[0] ?? []
     return {
-      enabled: band[1] === '1', upKbps: num(band[2]) ?? 0, downKbps: num(band[3]) ?? 0,
-      policers: objects(t, 'QosSmartRateItem').filter((a) => a.length >= 4).map((a) => ({ id: a[0]!.split('.').pop()!, peak: num(a[2]) ?? 0, on: a[3] === '1' })),
-      rules: objects(t, 'QosSmartItem').filter((a) => a.length >= 19).map((a) => ({ path: a[0]!, policer: a[16]!, src: a[17]!.toUpperCase(), dst: a[18]!.toUpperCase() })),
+      /** Newer firmware has no speed ceiling for the whole house, so there is none to set before limiting one device. */
+      noCeiling: vars(t).QosBandLimitFlag === '1',
+      understood: /^[01]$/.test(band[1] ?? ''), enabled: band[1] === '1', upKbps: num(band[2]) ?? 0, downKbps: num(band[3]) ?? 0,
+      policers: objects(t, 'QosSmartRateItem').filter((a) => a.length >= 4 && a[0]).map((a) => ({ id: a[0]!.split('.').pop()!, peak: num(a[2]) ?? 0, on: a[3] === '1' })),
+      rules: objects(t, 'QosSmartItem').filter((a) => a.length >= 19 && a[0]).map((a) => ({ path: a[0]!, policer: a[16]!, src: a[17]!.toUpperCase(), dst: a[18]!.toUpperCase() })),
     }
   }
 
@@ -267,43 +352,67 @@ export class HuaweiOnt implements Driver {
 
   async setLimit(rawMac: string, limit: { downMbps?: number; upMbps?: number }) {
     const mac = normMac(rawMac)
-    let q = await this.#qos()
-    const mine = q.rules.filter((r) => r.src === mac || r.dst === mac)
-    if (mine.length) await this.write('del', PAGE.qos, {}, Object.fromEntries(mine.map((r) => [r.path, ''])))
-    if (!limit.downMbps && !limit.upMbps) return
-    if (!q.enabled || !q.upKbps || !q.downKbps) {
+    const q = await this.#qos()
+    const ours = (r: { src: string; dst: string }) => r.src === mac || r.dst === mac
+    const old = q.rules.filter(ours)
+    const want = ([[limit.downMbps, 'DestMACAddress'], [limit.upMbps, 'SourceMACAddress']] as const).filter(([mbps]) => mbps)
+    if (want.length && !(q.enabled && (q.noCeiling || (q.upKbps && q.downKbps)))) {
+      if (!q.understood) throw new RouterError('rejected', 'Bawaba could not read this router\'s speed control, so it changed nothing.', { why: 'unread' })
+      if (!q.enabled && q.rules.some((r) => !ours(r) && Number(r.policer) >= 0)) throw new RouterError('rejected', 'The router\'s speed control is off but still holds old rules. Turning it on would slow those devices too, so nothing was changed. Clear them on the router page first.', { why: 'sleeping_limit' })
       const l = await this.line()
       if (!l.downKbps || !l.upKbps) throw new RouterError('rejected', 'Speed limits need the line speed, and the line is down.')
-      await this.write('set', PAGE.qos, { z: QUEUE }, { 'z.X_HW_Bandwidth': String(l.upKbps), 'z.X_HW_Down_Bandwidth': String(l.downKbps) })
-    }
-    for (const [mbps, field] of [[limit.downMbps, 'DestMACAddress'], [limit.upMbps, 'SourceMACAddress']] as const) {
-      if (!mbps) continue
-      const bps = String(Math.max(64_000, Math.round(mbps * 1000) * 1000))
-      const find = async () => (await this.#qos()).policers.find((p) => p.on && String(p.peak) === bps)
-      let policer = await find()
-      if (!policer) {
-        await this.write('add', PAGE.qos, { y: `${QUEUE}.Policer` }, {
-          'y.CommittedRate': bps, 'y.CommittedBurstSize': bps, 'y.PeakRate': bps, 'y.PeakBurstSize': bps, 'y.PolicerEnable': '1',
-        })
-        policer = await find()
-        if (!policer) throw new RouterError('rejected', 'The router did not save the speed limit.')
-      }
-      await this.write('add', PAGE.qos, { x: `${QUEUE}.Classification` }, {
-        'x.X_HW_Dircetion': 'inbound', 'x.ClassInterface': 'ALLLAN', 'x.SourceMACAddress': '', 'x.DestMACAddress': '',
-        'x.DestIP': '', 'x.DestMask': '', 'x.SourceIP': '', 'x.SourceMask': '', 'x.Protocol': '-1', 'x.DestPort': '-1',
-        'x.DestPortRangeMax': '-1', 'x.SourcePort': '-1', 'x.SourcePortRangeMax': '-1', 'x.DSCPMark': '-1',
-        'x.EthernetPriorityMark': '-1', 'x.X_HW_OutHardwareQueue': '0', 'x.ClassPolicer': policer.id, [`x.${field}`]: mac,
+      // The whole house shares this ceiling, so it goes at the most the line could ever reach, never at today's speed.
+      await this.write('set', PAGE.qos, { z: QUEUE }, {
+        'z.X_HW_Bandwidth': String(Math.max(l.upKbps, l.maxUpKbps ?? 0)), 'z.X_HW_Down_Bandwidth': String(Math.max(l.downKbps, l.maxDownKbps ?? 0)),
       })
     }
-    q = await this.#qos()
-    if (!q.rules.some((r) => r.src === mac || r.dst === mac)) throw new RouterError('rejected', 'The router did not save the speed limit.')
+    if (old.length) await this.#unlimit(old)
+    try {
+      for (const [mbps, field] of want) await this.#limitTo(await this.#policer(Math.max(64_000, Math.round(mbps! * 1000) * 1000)), field, mac)
+      if (want.length && !(await this.#qos()).rules.some(ours)) throw new RouterError('rejected', 'The router did not save the speed limit.')
+    } catch (e) {
+      // Back to what this device had before.
+      const half = (await this.#qos().catch(() => null))?.rules.filter(ours) ?? []
+      if (half.length) await this.#unlimit(half).catch(() => {})
+      for (const r of old) await this.#limitTo(r.policer, r.dst ? 'DestMACAddress' : 'SourceMACAddress', mac).catch(() => {})
+      throw e
+    }
+  }
+
+  #unlimit(rules: { path: string }[]) {
+    return this.write('del', PAGE.qos, {}, Object.fromEntries(rules.map((r) => [r.path, ''])))
+  }
+
+  /** A rate of its own: two devices on one policer would share that speed between them. */
+  async #policer(bps: number): Promise<string> {
+    const free = async () => {
+      const q = await this.#qos()
+      return q.policers.find((p) => p.on && p.peak === bps && !q.rules.some((r) => r.policer === p.id))?.id
+    }
+    const spare = await free()
+    if (spare) return spare
+    const b = String(bps)
+    await this.write('add', PAGE.qos, { y: `${QUEUE}.Policer` }, {
+      'y.CommittedRate': b, 'y.CommittedBurstSize': b, 'y.PeakRate': b, 'y.PeakBurstSize': b, 'y.PolicerEnable': '1',
+    })
+    return (await free()) ?? Promise.reject(new RouterError('rejected', 'The router did not save the speed limit.'))
+  }
+
+  #limitTo(policer: string, field: 'DestMACAddress' | 'SourceMACAddress', mac: string) {
+    return this.write('add', PAGE.qos, { x: `${QUEUE}.Classification` }, {
+      'x.X_HW_Dircetion': 'inbound', 'x.ClassInterface': 'ALLLAN', 'x.SourceMACAddress': '', 'x.DestMACAddress': '',
+      'x.DestIP': '', 'x.DestMask': '', 'x.SourceIP': '', 'x.SourceMask': '', 'x.Protocol': '-1', 'x.DestPort': '-1',
+      'x.DestPortRangeMax': '-1', 'x.SourcePort': '-1', 'x.SourcePortRangeMax': '-1', 'x.DSCPMark': '-1',
+      'x.EthernetPriorityMark': '-1', 'x.X_HW_OutHardwareQueue': '0', 'x.ClassPolicer': policer, [`x.${field}`]: mac,
+    })
   }
 
   // ---- maintenance
 
   async reboot() {
+    await this.info() // proves the router is there, so a hang-up below means it is restarting
     await this.write('set', PAGE.manage, { x: 'InternetGatewayDevice.X_HW_DEBUG.SMP.DM.ResetBoard' }, {})
-      .catch((e: RouterError) => { if (e.code !== 'unreachable') throw e }) // it often hangs up while restarting
+      .catch((e: RouterError) => { if (e.code !== 'unreachable') throw e })
   }
 
   native() {

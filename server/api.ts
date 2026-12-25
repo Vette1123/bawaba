@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { aiAccess, callAi, shareReport } from './ai.ts'
 import { autopilot, apply, benchmarkDns, checkup, dismiss, goal, history, lastReport, lastRun, undo } from './assistant.ts'
-import { block, cutEveryone, extraTime, kick, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
+import { block, cutEveryone, extraTime, kick, leave, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
 import { appLock } from './applock.ts'
 import { bad, bool, call, int, privateIp, str, text, validIps, type Args } from './calls.ts'
 import { db, logEvent, setting } from './db.ts'
@@ -11,7 +11,7 @@ import { healthHistory } from './health.ts'
 import { nativeKey } from './native.ts'
 import { addPush, dropPush, pushKey, sendPush } from './notify.ts'
 import { newCode, phoneState, setPhone, unpair, type Caller } from './phone.ts'
-import { emit, gatewayIp, savedRouters, session } from './session.ts'
+import { emit, gatewayIp, runJobs, savedRouters, session } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
 import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
 import { speedTest, type SpeedResult } from './tools/speed.ts'
@@ -41,10 +41,24 @@ export const api: Record<string, Handler> = {
 
   // routers
   'POST /identify': (a) => identify(privateIp(a.host, 'Router address')),
-  'POST /connect': (a) => session.connect(privateIp(a.host, 'Router address'), { username: text(a.username, 'Username', 64), password: str(a.password, 'Password') }, a.remember !== false),
-  'POST /connect-saved': (a) => session.connectSaved(text(a.id, 'Router')),
-  'POST /disconnect': () => session.disconnect(),
-  'POST /forget': (a) => session.forget(text(a.id, 'Router')),
+  // Moving to another router: this one keeps nothing that only Bawaba would have ended.
+  'POST /connect': async (a) => {
+    const host = privateIp(a.host, 'Router address'), creds = { username: text(a.username, 'Username', 64), password: str(a.password, 'Password') }
+    const go = () => session.connect(host, creds, a.remember !== false)
+    return session.router && session.router.host !== host ? leave(go) : go()
+  },
+  'POST /connect-saved': (a) => {
+    const id = text(a.id, 'Router'), go = () => session.connectSaved(id)
+    return session.router && session.router.id !== id ? leave(go) : go()
+  },
+  // Always signs out. `left` names whoever the router would not let go of; their record stays, so the next sign-in finishes it.
+  'POST /disconnect': () => leave(async (left) => { await session.disconnect(); return { left: left.map((d) => d.name) } }),
+  'POST /forget': async (a) => {
+    const id = text(a.id, 'Router')
+    if (session.router?.id !== id) return session.forget(id)
+    // Forgetting deletes the record of who is cut off, so it waits until nobody is.
+    return leave(async (left, why) => { if (left.length) throw why; return session.forget(id) })
+  },
   'POST /trust': (a) => { db.prepare('UPDATE routers SET pin = NULL WHERE id = ?').run(text(a.id, 'Router')); return { ok: true } },
   'POST /refresh': () => session.poll().then(() => session.snapshot),
   'POST /call': (a) => call(text(a.method, 'Action'), (a.args ?? {}) as Args),
@@ -73,10 +87,10 @@ export const api: Record<string, Handler> = {
     const days = str(a.days, 'Days', 7)
     if (!/^[0-6]{1,7}$/.test(days)) bad('Pick at least one day.')
     db.prepare('INSERT INTO schedules (router, mac, days, start, stop) VALUES (?, ?, ?, ?, ?)').run(id(), mac(a), days, int(a.start, 'Start', 0, 1439), int(a.stop, 'End', 0, 1439))
-    return session.poll()
+    return session.poll().then(runJobs)
   },
-  'POST /schedule/toggle': (a) => { db.prepare('UPDATE schedules SET enabled = ? WHERE id = ? AND router = ?').run(bool(a.on, 'on') ? 1 : 0, int(a.id, 'Schedule', 1, 1e9), id()); return session.poll() },
-  'POST /schedule/delete': (a) => { db.prepare('DELETE FROM schedules WHERE id = ? AND router = ?').run(int(a.id, 'Schedule', 1, 1e9), id()); return session.poll() },
+  'POST /schedule/toggle': (a) => { db.prepare('UPDATE schedules SET enabled = ? WHERE id = ? AND router = ?').run(bool(a.on, 'on') ? 1 : 0, int(a.id, 'Schedule', 1, 1e9), id()); return session.poll().then(runJobs) },
+  'POST /schedule/delete': (a) => { db.prepare('DELETE FROM schedules WHERE id = ? AND router = ?').run(int(a.id, 'Schedule', 1, 1e9), id()); return session.poll().then(runJobs) },
 
   // history
   'GET /usage': (a) => {
