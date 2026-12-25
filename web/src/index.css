@@ -116,11 +116,16 @@
   --ease-out: var(--ease-out);
 }
 
+/* An open panel sets this on the body. Inherited, it made the phone restyle every element of the page behind, about 100 ms. */
+@property --removed-body-scroll-bar-size { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
 @layer base {
   * { @apply border-border; scrollbar-color: var(--input) transparent; }
   /* The door colour shows behind a phone's status bar and when a page is pulled past its end. */
   html { background: var(--door); font-size: 15px; -webkit-font-smoothing: antialiased; }
   #root { @apply min-h-dvh bg-background; }
+  /* The same for the pointer-events a panel sets on the body. Its backdrop takes the taps, so nothing behind can be pressed. */
+  body:has([data-slot=sheet-overlay], [data-slot=dialog-overlay], [data-slot=alert-dialog-overlay]) #root { pointer-events: auto; }
   body { @apply font-sans text-foreground; overflow-wrap: break-word; font-weight: 380; line-height: 1.55; font-feature-settings: "tnum"; }
   p { text-wrap: pretty; }
   h1 { font-weight: 560; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }

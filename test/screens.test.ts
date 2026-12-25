@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createElement as h, type ComponentType, type ReactNode } from 'react'
@@ -67,4 +68,14 @@ test('the app shows every screen with made-up data to someone without a router, 
   }
   for (const html of await screens(inside)) assert.match(html, /<a [^>]*href="\?demo#\/home"[^>]*>Look around with made-up data</)
   for (const html of await screens(vite)) assert.doesNotMatch(html, /made-up data/)
+})
+
+test('opening a panel does not restyle the whole page behind it', () => {
+  const src = join(import.meta.dirname, '../web/src'), ui = join(src, 'components/ui'), css = readFileSync(join(src, 'index.css'), 'utf8')
+  const rule = css.match(/body:has\(([^)]*)\) #root \{ pointer-events: auto; \}/)?.[1] ?? ''
+  const backdrops = readdirSync(ui).flatMap((f) => [...readFileSync(join(ui, f), 'utf8').matchAll(/data-slot="([\w-]+-overlay)"/g)].map((m) => `[data-slot=${m[1]}]`))
+  assert.ok(backdrops.length)
+  // Only while a backdrop takes the taps. An open menu has none, and a tap beside it must not press what is under it.
+  assert.deepEqual(rule.split(', ').sort(), backdrops.sort())
+  assert.match(css, /@property --removed-body-scroll-bar-size \{[^}]*inherits: false/)
 })
