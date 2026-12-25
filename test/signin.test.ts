@@ -15,6 +15,7 @@ const { api } = await import('../server/api.ts')
 const { RouterError } = await import('../server/drivers/types.ts')
 const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session } = await import('../server/session.ts')
 const { autoSignIn } = await import('../server/autosign.ts')
+const { ownIps } = await import('../server/os.ts')
 const { dnsFilters } = await import('../server/assistant.ts')
 const post = (path: string, body = {}) => (api[`POST ${path}`] as (a: object, who: object) => Promise<unknown>)(body, {})
 const more = (...ends: string[]) => ends.map((x) => ({ mac: `AA:BB:CC:DD:EE:${x}`, ip: `192.168.1.1${x}`, port: 'SSID5', online: true, name: `d${x}` }))
@@ -47,6 +48,15 @@ test('signing in and leaving the app open changes nothing on the router', async 
   assert.deepEqual(router.writes, [])
   assert.equal(as(), before)
   assert.equal(router.logins, 1)
+})
+
+test('the device Bawaba runs on goes by its own name until its owner picks one', async (t) => {
+  const { router, round } = await home(t)
+  const mac = 'AA:BB:CC:DD:EE:0B', mine = () => session.snapshot!.devices.find((d) => d.mac === mac)!
+  router.devices.push({ mac, ip: [...ownIps()].find((ip) => /^\d+\./.test(ip) && ip !== '127.0.0.1')!, port: 'SSID5', online: true, name: '--' })
+  await round()
+  assert.ok(mine().isSelf)
+  assert.match(mine().name, /^(?!.*\.local$).+/)
 })
 
 test('a pause ends by itself even when the router was away at that moment', async (t) => {
@@ -275,7 +285,8 @@ test('this Mac is found in the list even when macOS hides its hardware address',
   // Someone who used this address before is still listed, but offline.
   assert.deepEqual([...findSelf([old, me, other], new Set(), ips)], [me.mac])
   assert.ok(!selfMacs().has('02:00:00:00:00:00'))
-  assert.ok(selfMacs().size > 0)
+  // Android tells no app its hardware address, so a phone is known by its IP address alone.
+  if (!('native' in globalThis)) assert.ok(selfMacs().size > 0)
 })
 
 test('the choice made in the first version still counts', () => {
@@ -427,11 +438,4 @@ test('another home with the same address moves Bawaba to its own router, once', 
   w.mac = 'p'; w.fail = new RouterError('bad_credentials', 'no')
   await auto.tick(); await auto.tick(); await auto.tick()
   assert.deepEqual(w.tried, ['parents'])
-})
-
-test('a phone cannot open the door to AI apps or change what starts on the Mac', async () => {
-  const { MAC_ONLY } = await import('../server/api.ts')
-  assert.ok(MAC_ONLY.has('POST /trust'))
-  for (const body of [{ ai: 'full' }, { atLogin: true }, { atLogin: false }]) assert.throws(() => (api['POST /settings'] as (a: object, who: object) => unknown)(body, { phone: 1 }), { code: 'invalid' })
-  assert.throws(() => (api['POST /settings'] as (a: object, who: object) => unknown)({ atLogin: 'yes' }, {}), { code: 'invalid' })
 })

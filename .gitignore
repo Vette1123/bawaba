@@ -5,3 +5,5 @@ dist
 captures
 .claude/worktrees
 video/out
+# The Android app is a repository of its own, checked out here.
+/app/

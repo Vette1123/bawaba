@@ -1,10 +1,12 @@
 import { ChevronDown } from 'lucide-react'
 import { Page } from '@/components/bits'
 import { Button } from '@/components/ui/button'
+import { APP } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { href } from '@/lib/route'
 
-const TOPICS = ['slow', 'dns', 'place', 'back', 'busy', 'ai', 'phone', 'away'] as const
+// The app has no Claude connection of its own, and is already on the phone.
+const TOPICS = (['slow', 'dns', 'place', 'back', 'busy', 'ai', 'phone', 'away'] as const).filter((k) => !APP || !['ai', 'phone'].includes(k))
 
 export function Guide() {
   const { t } = useI18n()

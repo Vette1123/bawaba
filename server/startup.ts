@@ -13,7 +13,7 @@ export function agentFile(node: string, root: string, env: Record<string, string
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key>${s('app.bawaba')}
-  <key>ProgramArguments</key><array>${s(node)}${s(join(root, 'server/main.ts'))}</array>
+  <key>ProgramArguments</key><array>${s(node)}${s(`${root}/server/main.ts`)}</array>
   <key>WorkingDirectory</key>${s(root)}
   <key>EnvironmentVariables</key><dict>${Object.entries(env).map(([k, v]) => (v ? `<key>${k}</key>${s(v)}` : '')).join('')}</dict>
   <key>RunAtLoad</key><true/>

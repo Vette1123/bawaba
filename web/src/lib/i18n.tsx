@@ -1,4 +1,4 @@
-import { post } from './api.ts'
+import { APP, post } from './api.ts'
 import { Direction } from 'radix-ui'
 import { createContext, use, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Key } from './dict.ts'
@@ -60,6 +60,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang
     document.documentElement.dir = value.dir
     localStorage.setItem('lang', lang)
+    // On the phone the alerts follow the screens from the start, not only after a choice.
+    if (APP) post('/settings', { lang }).catch(() => {})
   }, [lang, value.dir])
   return (
     <Ctx value={value}>

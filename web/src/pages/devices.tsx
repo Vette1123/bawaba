@@ -94,7 +94,7 @@ export function Devices({ snapshot }: ViewProps) {
       )}
       {fresh.length > 0 && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brass/50 bg-brass-soft px-4 py-3">
-          <p className="min-w-0 break-words">{t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map(nameOf).join(', ') })}</p>
+          <p className="min-w-0 break-words">{t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d)).join(', ') })}</p>
           <Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(undefined)}>{t('dev.new.ok')}</Button>
         </div>
       )}
@@ -128,7 +128,7 @@ export function Devices({ snapshot }: ViewProps) {
           {group && <Button variant="secondary" onClick={() => setGroup(null)}><span className="max-w-40 truncate">{group}</span><X /><span className="sr-only">{t('dev.group.clear')}</span></Button>}
           <Select value={sort} onValueChange={(v) => setSort(v as typeof sort)}>
             <SelectTrigger aria-label={t('dev.sort')} className="sm:ms-auto"><SelectValue /></SelectTrigger>
-            <SelectContent>{(Object.keys(SORTS) as (typeof sort)[]).map((s) => <SelectItem key={s} value={s}>{t(`dev.sort.${s}`)}</SelectItem>)}</SelectContent>
+            <SelectContent>{(Object.keys(SORTS) as (typeof sort)[]).filter((s) => s !== 'signal' || knows.signal).map((s) => <SelectItem key={s} value={s}>{t(`dev.sort.${s}`)}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         {shown.length === 0

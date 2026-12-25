@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { call, DEMO, refresh, useCall, type LanSettings, type PortForward, type Toggle } from '@/lib/api'
+import { APP, call, DEMO, refresh, useCall, type LanSettings, type PortForward, type Toggle } from '@/lib/api'
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
@@ -168,7 +168,7 @@ export function Router({ state, snapshot: s }: ViewProps) {
         <div className="flex min-w-0 flex-col gap-12">
           <Section title={t('rt.info')} hint={!['huawei-ont', 'any'].includes(s.router.family) && <>{t('rt.untried')} <a className="underline" href="https://github.com/Vette1123/bawaba/issues/new?title=Router%20report" target="_blank" rel="noreferrer">{t('rt.untried.tell')}</a></>}>
             <Facts className="border-y" rows={[
-              [t('rt.hardware'), <span className="ltr">{[i?.vendor, i?.model ?? s.router.model, i?.hardware].filter(Boolean).join(' ')}</span>],
+              [t('rt.hardware'), <span className="ltr">{[i?.vendor, i?.model || s.router.model, i?.hardware].filter(Boolean).join(' ')}</span>],
               [t('rt.firmware'), i?.firmware && <span className="ltr">{i.firmware}</span>],
               [t('rt.serial'), i?.serial && <span className="ltr">{i.serial}</span>],
               [t('connect.address'), <span className="ltr">{s.router.host}</span>],
@@ -199,7 +199,7 @@ export function Router({ state, snapshot: s }: ViewProps) {
       {caps.has('native') && !DEMO && !AWAY && (
         <Section
           title={t('rt.native')} hint={t('rt.native.hint')}
-          actions={<><Button variant="secondary" onClick={() => setNative(!native)}>{t(native ? 'hide' : 'rt.native.open')}</Button><Button variant="ghost" asChild><a href={url} target="_blank" rel="noreferrer"><ExternalLink />{t('rt.native.tab')}</a></Button></>}
+          actions={APP ? <Button variant="secondary" asChild><a href={`http://${s.router.host}`}><ExternalLink />{t('rt.native.tab')}</a></Button> : <><Button variant="secondary" onClick={() => setNative(!native)}>{t(native ? 'hide' : 'rt.native.open')}</Button><Button variant="ghost" asChild><a href={url} target="_blank" rel="noreferrer"><ExternalLink />{t('rt.native.tab')}</a></Button></>}
         >
           {native && <iframe title={t('rt.native')} src={url} className="h-[44rem] w-full rounded-lg border bg-white" />}
         </Section>

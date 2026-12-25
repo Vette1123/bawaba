@@ -1,6 +1,6 @@
 /**
  * Everything Bawaba asks the computer itself for. This is the Mac's version. The Android app builds the same server with
- * web/src/phone/os.ts in place of this file and keychain.ts, so nothing else in server/ that the app uses may call the system.
+ * its own answers in place of this file and keychain.ts, so nothing else in server/ that the app uses may call the system.
  */
 import { execFile, execFileSync } from 'node:child_process'
 import { constants } from 'node:crypto'
@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync } from 'node:fs'
 import http, { type IncomingHttpHeaders } from 'node:http'
 import https from 'node:https'
 import { connect } from 'node:net'
-import { homedir, networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
+import { homedir, hostname, networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { TLSSocket } from 'node:tls'
@@ -27,6 +27,9 @@ const jxa = async <T>(script: string, timeout: number): Promise<T | null> => {
 export const appRoot = join(import.meta.dirname, '..')
 /** A timer that never keeps Bawaba open by itself: the open port does that. */
 export const later = (f: () => void, ms: number) => setTimeout(f, ms).unref()
+
+/** How often to look at the router while nobody watches, and the longest gap between two looks that still counts as time online. */
+export const PACE = { idleMs: 60_000, gapSec: 180 }
 
 // ---- storage
 
@@ -48,6 +51,7 @@ const interfaces = () => Object.values(networkInterfaces()).flat().filter((i) =>
 /** macOS hides this Mac's hardware address from Node, but its own ifconfig still shows it. */
 const hardware = () => { try { return execFileSync('/sbin/ifconfig', ['-a'], { encoding: 'utf8', timeout: 3000 }) } catch { return '' } }
 export const realMacs = () => new Set([...interfaces().map((i) => i.mac), ...[...hardware().matchAll(/\bether ([0-9a-f:]{17})/gi)].map((m) => m[1]!)].map((m) => m.toUpperCase()).filter((m) => m !== HIDDEN))
+export const ownName = () => hostname().replace(/\.local$/, '')
 export const ownIps = () => new Set(interfaces().map((i) => i.address))
 export const ownNetworks = (): { address: string; netmask: string }[] => interfaces().filter((i) => i.family === 'IPv4')
 /** Who this machine has heard from: `arp -anl`. */
@@ -67,7 +71,11 @@ export function gatewayIp(): Promise<string | null> {
 export const hardwarePin = (ip: string): Promise<string | null> =>
   new Promise((r) => execFile('/usr/sbin/arp', ['-n', ip], { timeout: 3000 }, (_e, out) => { const m = out?.match(/ at ([0-9a-f:]{11,17}) on /i)?.[1]; r(m ? `mac:${m}` : null) }))
 /** Changes when this machine joins another network. */
-export const placeOf = hardwarePin
+export const placeOf = (ip: string) => hardwarePin(ip)
+/** Whether a saved login may go out by itself. A Mac can always check the router's address first, and `connect` does. */
+export const certain = async (_r?: { host: string; family: string; pin: string | null; mac?: string | null }) => true
+/** What to compare a saved pin with when the router's address cannot be read now. Here that alone is suspicious. */
+export const whenUnsure = (_pin?: string): string | null => null
 
 // ---- talking to the router
 

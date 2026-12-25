@@ -148,6 +148,7 @@ function Trace() {
         </InputGroup>
       </form>
       {run.data && <ol className="divide-y border-y">{run.data.map((h) => <li key={h.hop} className="grid grid-cols-[2rem_1fr_auto] gap-3 py-2"><span className="text-muted-foreground">{num(h.hop)}</span><span className={cn('min-w-0 truncate', h.ip ? 'ltr' : 'text-muted-foreground')}>{h.ip ?? t('tool.hop.silent')}</span><span>{h.ms !== null && ms(h.ms)}</span></li>)}</ol>}
+      {run.data?.some((h) => h.ip && h.ms === null) && <p className="mt-3 text-sm text-muted-foreground">{t('tool.trace.quiet')}</p>}
     </Section>
   )
 }

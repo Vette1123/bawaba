@@ -31,7 +31,8 @@ async function transfer(kind: 'download' | 'upload', on: Progress): Promise<{ mb
       if (kind === 'download') {
         const r = await fetch(`${HOST}/__down?bytes=${cap / 4}`, { signal: stop })
         if (!r.ok || !r.body) throw new Error(`speed server answered ${r.status}`)
-        for await (const c of r.body) { add(c.length); if (bytes >= cap) break }
+        const body = r.body.getReader()
+        for (let c = await body.read(); !c.done; c = await body.read()) { add(c.value.length); if (bytes >= cap) { await body.cancel(); break } }
       } else {
         const r = await fetch(`${HOST}/__up`, { method: 'POST', body: new Uint8Array(256_000), signal: stop })
         if (!r.ok) throw new Error(`speed server answered ${r.status}`)

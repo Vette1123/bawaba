@@ -3,11 +3,11 @@ import { cn } from 'cn'
 import { Confirm, Failure, Loading, Page, useAct } from '@/components/bits'
 import { Button } from '@/components/ui/button'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { post, refresh, useGet, type LogEvent } from '@/lib/api'
+import { macLabel, post, refresh, useGet, type LogEvent } from '@/lib/api'
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 
-const LINE = ['internet_down', 'internet_up', 'router_error', 'reconnect', 'reboot', 'connected', 'login_failed']
+const LINE = ['internet_down', 'internet_up', 'router_error', 'reconnect', 'reboot', 'connected', 'watching', 'login_failed']
 const DEVICES = ['device_joined', 'blocked', 'unblocked', 'paused', 'pause_ended', 'schedule_on', 'schedule_off', 'everyone_cut', 'everyone_restored', 'renamed']
 const FILTERS = {
   all: () => true,
@@ -43,7 +43,7 @@ export function Log() {
               <h2 className="mb-1">{date(list[0]!.at, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
               <ol className="divide-y border-y">
                 {list.map((e) => {
-                  const data = { ...e.data, name: e.data.name || e.data.mac || t('dev.unnamed'), ...(has(`ai.${e.data.tool}`) ? { tool: t(`ai.${e.data.tool}` as Key) } : {}) }
+                  const data = { ...e.data, name: e.data.name || (e.data.mac && macLabel(String(e.data.mac))) || t('dev.unnamed'), ...(has(`ai.${e.data.tool}`) ? { tool: t(`ai.${e.data.tool}` as Key) } : {}) }
                   return (
                     <li key={e.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 py-2.5">
                       <time dateTime={new Date(e.at).toISOString()} className="text-muted-foreground">{date(e.at, { hour: 'numeric', minute: '2-digit' })}</time>

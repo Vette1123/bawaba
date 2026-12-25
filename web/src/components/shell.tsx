@@ -66,7 +66,7 @@ function Tabs({ state, route, snapshot }: ViewProps & { route: Page }) {
   const lintel = <span className="absolute inset-x-4 top-0 h-0.5 bg-door-brass" aria-hidden />
   const more = !TABS.some(([p]) => p === route)
   return (
-    <nav aria-label={t('nav.main')} className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-door-line bg-door px-[env(safe-area-inset-left)] pb-[env(safe-area-inset-bottom)] select-none [--ring:var(--door-brass)] lg:hidden">
+    <nav aria-label={t('nav.main')} data-slot="tabs-bar" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-door-line bg-door px-[env(safe-area-inset-left)] pb-[env(safe-area-inset-bottom)] select-none [--ring:var(--door-brass)] lg:hidden">
       {TABS.map(([page, Icon]) => (
         <a key={page} href={href(page)} aria-current={route === page ? 'page' : undefined} className={tab(route === page)} onClick={() => { if (route === page) scrollTo({ top: 0, behavior: 'smooth' }) }}>
           {route === page && lintel}

@@ -5,6 +5,9 @@ export type Params = Record<string, string | number | boolean | null | undefined
 /** Latin digits in both languages: IPs, channels and speeds are read against the router's own labels. */
 export const LOCALE: Record<Lang, string> = { en: 'en-GB', ar: 'ar-EG-u-nu-latn' }
 const rules = { en: new Intl.PluralRules('en'), ar: new Intl.PluralRules('ar') }
+let app = false
+/** The Android app: a line that ends in `.app` replaces the one that speaks of a Mac. */
+export const inApp = () => { app = true }
 export const isKey = (k: string): k is Key => Object.hasOwn(dict, k)
 
 /** `{x}` is a value. `{n|one:# day|other:# days}` picks wording by count, and `0:` wins for zero. */
@@ -16,7 +19,9 @@ const HELP: Record<Isp | 'unknown', [string, string]> = {
 }
 
 export function say(lang: Lang, key: string, params: Params = {}): string {
-  const s: string = isKey(key) ? dict[key][lang === 'ar' ? 1 : 0] : key
+  const own = `${key}.app`
+  const k = app && isKey(own) ? own : key
+  const s: string = isKey(k) ? dict[k][lang === 'ar' ? 1 : 0] : k
   return s.replace(/\{(\w+)(?:\|([^{}]*))?\}/g, (_, k: string, forms?: string) => {
     const v = k === 'help' ? HELP[isp.id ?? 'unknown'][lang === 'ar' ? 1 : 0] : params[k]
     if (v === null || v === undefined) return '–'

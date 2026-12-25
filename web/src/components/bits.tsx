@@ -6,7 +6,7 @@ import { cn } from 'cn'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import type { ApiError } from '@/lib/api'
+import { remedy, type ApiError } from '@/lib/api'
 import { useI18n, type I18n } from '@/lib/i18n'
 import type { Params } from '@/lib/say'
 import { AWAY } from '@/lib/pwa'
@@ -29,7 +29,7 @@ export function useAct<A = void, R = unknown>(fn: (a: A) => Promise<R>, done?: s
     mutationFn: fn,
     onSuccess: (r, a) => { const m = typeof done === 'function' ? done(a, r) : done; if (m) toast.success(m) },
     // A refusal explains itself in a sentence or three, so it stays long enough to read.
-    onError: (e) => { const m = errorText(e, i); toast.error(m, { duration: Math.max(4000, m.length * 70) }) },
+    onError: (e) => { const m = errorText(e, i); const clear = remedy((e as ApiError).code); toast.error(m, { duration: Math.max(4000, m.length * 70), ...(clear ? { action: { label: i.t('app.allow'), onClick: () => void clear() } } : {}) }) },
   })
 }
 
@@ -70,7 +70,7 @@ export function Section({ title, hint, actions, children, className }: { title: 
 export function Facts({ rows, className }: { rows: [label: string, value: ReactNode, tone?: 'good' | 'warn' | 'bad'][]; className?: string }) {
   return (
     <dl className={cn('divide-y', className)}>
-      {rows.filter(([, v]) => v !== undefined && v !== null && v !== '').map(([label, value, tone]) => (
+      {rows.filter(([, v]) => v || v === 0).map(([label, value, tone]) => (
         <div key={label} className="flex items-baseline justify-between gap-6 py-2.5">
           <dt className="shrink-0 text-muted-foreground">{label}</dt>
           <dd className={cn('min-w-0 text-end font-medium break-words', tone === 'good' && 'text-good', tone === 'warn' && 'text-warn', tone === 'bad' && 'text-bad')}>{value}</dd>
@@ -119,9 +119,11 @@ export function CopyButton({ text, label, variant = 'outline', className }: { te
 
 export function Failure({ error, retry }: { error: unknown; retry?: () => void }) {
   const i = useI18n()
+  const clear = remedy((error as ApiError).code)
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/8 px-4 py-3">
       <p className="max-w-[62ch]">{errorText(error, i)}</p>
+      {clear && <Button size="sm" onClick={() => void clear().then(retry)}>{i.t('app.allow')}</Button>}
       {retry && <Button variant="outline" size="sm" onClick={retry}><RefreshCw />{i.t('retry')}</Button>}
     </div>
   )

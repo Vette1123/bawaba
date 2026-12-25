@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 import { CopyButton, Page, Section, useAct } from '@/components/bits'
+import { ThisPhone } from '@/components/app'
 import { PairPhones, ThisApp } from '@/components/phone'
 import { RouterList } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
@@ -9,7 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { get, post, refresh } from '@/lib/api'
+import { APP, get, post, refresh, SITE } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
 import { go } from '@/lib/route'
@@ -25,6 +26,12 @@ function Snippet({ label, code }: { label: string; code: string }) {
       </div>
     </div>
   )
+}
+
+/** Google Play asks for this inside the app too. */
+export function Policy() {
+  const { t, lang } = useI18n()
+  return <a className="self-start py-3 underline underline-offset-4" target="_blank" rel="noreferrer" href={`${SITE}${lang === 'ar' ? '/ar' : ''}/privacy/`}>{t('set.policy')}</a>
 }
 
 export function Settings({ state, snapshot }: ViewProps) {
@@ -64,7 +71,7 @@ export function Settings({ state, snapshot }: ViewProps) {
               <FieldContent><FieldLabel htmlFor="nt">{t('set.notify')}</FieldLabel></FieldContent>
               <Switch id="nt" checked={s.notifications} onCheckedChange={(notifications) => save.mutate({ notifications })} />
             </Field>
-            {!AWAY && <Field orientation="horizontal" className="py-3">
+            {!AWAY && !APP && <Field orientation="horizontal" className="py-3">
               <FieldContent><FieldLabel htmlFor="al">{t('set.login')}</FieldLabel><FieldDescription>{t('set.login.hint')}</FieldDescription></FieldContent>
               <Switch id="al" checked={s.atLogin} disabled={save.isPending} onCheckedChange={(atLogin) => save.mutate({ atLogin })} />
             </Field>}
@@ -74,16 +81,16 @@ export function Settings({ state, snapshot }: ViewProps) {
               <Switch id="lk" checked={s.appLock} disabled={lock.isPending} onCheckedChange={(on) => lock.mutate(on)} />
             </Field>}
           </div>
+          <Policy />
         </Section>
 
-        {!AWAY && <PairPhones />}
-        <ThisApp />
+        {APP ? <ThisPhone settings={s} /> : <>{!AWAY && <PairPhones />}<ThisApp /></>}
 
         <Section title={t('set.ai')} hint={t('set.ai.hint')} className="lg:col-span-2">
-          <ToggleGroup type="single" variant="outline" className="flex-wrap" aria-label={t('set.ai')} disabled={AWAY} value={s.ai} onValueChange={(ai) => ai && save.mutate({ ai })}>
+          {!APP && <ToggleGroup type="single" variant="outline" className="flex-wrap" aria-label={t('set.ai')} disabled={AWAY} value={s.ai} onValueChange={(ai) => ai && save.mutate({ ai })}>
             {(['off', 'read', 'full'] as const).map((v) => <ToggleGroupItem key={v} value={v}>{t(`set.ai.${v}`)}</ToggleGroupItem>)}
-          </ToggleGroup>
-          {s.ai !== 'off' && !AWAY && (
+          </ToggleGroup>}
+          {s.ai !== 'off' && !AWAY && !APP && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <Snippet label={t('set.ai.claude')} code={`claude mcp add bawaba -- node "${cli}" mcp`} />
               <Snippet label={t('set.ai.json')} code={JSON.stringify({ mcpServers: { bawaba: { command: 'node', args: [cli, 'mcp'] } } }, null, 2)} />
@@ -95,7 +102,7 @@ export function Settings({ state, snapshot }: ViewProps) {
           </div>
         </Section>
 
-        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => go('connect')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t('set.signout')}</Button></>}>
+        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => go('connect')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t(state.routers.find((r) => r.id === state.active)?.family === 'any' ? 'set.unwatch' : 'set.signout')}</Button></>}>
           <RouterList state={state} lost={!!snapshot?.error} />
         </Section>
       </div>

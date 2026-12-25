@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
-import { ArrowLeft, ChevronRight, Eye, Fingerprint, LoaderCircle, Plus } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Eye, Fingerprint, LoaderCircle, Plus, Router, Wifi } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { errorText, useAct } from '@/components/bits'
 import { Mark } from '@/components/mark'
@@ -11,7 +11,7 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Switch } from '@/components/ui/switch'
-import { DEMO, post, refresh, useGet, useLive, type ApiError, type AppState } from '@/lib/api'
+import { APP, DEMO, post, refresh, useGet, useLive, type ApiError, type AppState, type Phone } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { installed, IOS, phoneName } from '@/lib/pwa'
 import { go, href } from '@/lib/route'
@@ -44,7 +44,9 @@ export function Connect({ state }: { state: AppState }) {
   const i = useI18n()
   const { t, duration, has, ago } = i
   const here = state.routers.find((r) => r.here)
-  const [host, setHost] = useState(state.gateway ?? '192.168.1.1')
+  // Follows the network until the owner types another address.
+  const [typed, setTyped] = useState<string | null>(null)
+  const host = typed ?? state.gateway ?? '192.168.1.1'
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('')
   const [name, setName] = useState('')
@@ -54,6 +56,8 @@ export function Connect({ state }: { state: AppState }) {
   const [unreachable, setUnreachable] = useState(false)
   // Someone with a saved router here wants that one. The form is for a new one, or for a password that changed.
   const [form, setForm] = useState(!here)
+  // In the app the router is found and nearly always says "admin", so a first sign-in is one password. The rest is a tap away.
+  const [more, setMore] = useState(!APP)
   const pw = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -70,7 +74,7 @@ export function Connect({ state }: { state: AppState }) {
   const retry = state.routers.find((r) => r.id === picked && r.host === host && r.saved && r.refused)
   const fill = (r: Saved) => {
     setPicked(r.id)
-    setHost(r.host); setUsername(r.username ?? 'admin'); setName(r.name ?? ''); setPassword(''); setForm(true)
+    setTyped(r.host); setUsername(r.username ?? 'admin'); setName(r.name ?? ''); setPassword(''); setForm(true)
     setTimeout(() => pw.current?.focus(), 0)
   }
   const signIn = useMutation<void, ApiError, Saved | 'form' | 'watch' | 'again'>({
@@ -135,7 +139,7 @@ export function Connect({ state }: { state: AppState }) {
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{routerName(r)}</span>
-                        {r.id === state.active ? <Badge variant="secondary">{t('routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
+                        {r.id === state.active ? <Badge variant="secondary">{t(r.family === 'any' ? 'routers.using' : 'routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
                       </span>
                       <span className="block text-sm text-muted-foreground">
                         <span className="ltr">{r.name ? `${r.model} · ${r.host}` : r.host}</span> · {r.refused ? t('routers.refused') : r.saved ? ago(r.last_used) : t('routers.unsaved')}
@@ -160,23 +164,23 @@ export function Connect({ state }: { state: AppState }) {
           </p>
           <form onSubmit={submit} className="mt-4">
             <FieldGroup>
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              {(more || unreachable || watchOnly) && <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <Field>
                   <FieldLabel htmlFor="host">{t('connect.address')}</FieldLabel>
-                  <Input id="host" dir="ltr" inputMode="decimal" autoComplete="off" value={host} onChange={(e) => setHost(e.target.value.trim())} />
+                  <Input id="host" dir="ltr" inputMode="decimal" autoComplete="off" value={host} onChange={(e) => setTyped(e.target.value.trim())} />
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="name">{t('connect.name')} <span className="font-normal text-muted-foreground">{t('optional')}</span></FieldLabel>
                   <Input id="name" dir="auto" autoComplete="off" maxLength={40} placeholder={t('connect.name.example')} value={name} onChange={(e) => setName(e.target.value)} />
                 </Field>
-              </div>
+              </div>}
               {!watchOnly && (
                 <>
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-                    <Field>
+                    {more && <Field>
                       <FieldLabel htmlFor="user">{t('connect.username')}</FieldLabel>
                       <Input id="user" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} />
-                    </Field>
+                    </Field>}
                     <Field data-invalid={(!!err && !tile) || undefined}>
                       <FieldLabel htmlFor="pw">{t('connect.password')}</FieldLabel>
                       <InputGroup>
@@ -186,6 +190,7 @@ export function Connect({ state }: { state: AppState }) {
                     </Field>
                   </div>
                   <div className="-mt-3">{err && !tile && tried !== 'watch' ? <FieldError id="pw-hint">{why}</FieldError> : <FieldDescription id="pw-hint">{t('connect.password.hint')}</FieldDescription>}</div>
+                  {!more && <Button type="button" variant="ghost" size="sm" className="-ms-3 -mt-3 min-h-11 self-start" onClick={() => { setMore(true); setTimeout(() => document.getElementById('user')?.focus(), 0) }}>{t('connect.more')}</Button>}
                   {retry && (
                     <div className="border-y py-4 text-sm">
                       <p className="text-muted-foreground">{t('routers.again.hint')}</p>
@@ -265,6 +270,24 @@ export function Pair() {
   )
 }
 
+/** In the app: the two things Android can hold back before there is a router to sign in to. */
+export function Reach({ phone }: { phone: Phone }) {
+  const { t } = useI18n()
+  const what = phone.wifi ? 'allow' : 'wifi'
+  const Icon = phone.wifi ? Router : Wifi
+  const open = useAct(async () => { const p = await import('@/lib/phone'); await (phone.wifi ? p.allow('network') : p.settings('wifi')) })
+  return (
+    <Portal>
+      <div className="flex flex-col items-center gap-2 py-6 text-center">
+        <Icon className="mb-4 size-12 text-brass" strokeWidth={1.25} aria-hidden />
+        <h1 className="text-balance">{t(`reach.${what}`)}</h1>
+        <p className="max-w-[42ch] text-pretty text-muted-foreground">{t(`reach.${what}.why`)}</p>
+        <Button size="lg" className="mt-5 h-11 px-6" disabled={open.isPending} onClick={() => open.mutate()}>{t(`reach.${what}.go`)}</Button>
+      </div>
+    </Portal>
+  )
+}
+
 export function Locked() {
   const { t } = useI18n()
   const open = useAct(async () => { await post('/unlock'); await refresh('/') })
@@ -282,10 +305,13 @@ export function Locked() {
 export function Onboarding({ state }: { state: AppState }) {
   const { t } = useI18n()
   const caps = useLive('snapshot')?.capabilities ?? []
+  const phone = useLive('phone')
+  const ask = APP && phone?.alerts === false
   const [dnsFilters, setFilters] = useState(state.settings.dnsFilters)
   const [auto, setAuto] = useState(state.settings.autopilot)
   const start = useAct(async () => {
     await post('/settings', { dnsFilters, autopilot: { on: auto.on, quietStart: auto.quietStart, quietEnd: auto.quietEnd }, onboarded: true })
+    if (ask) await (await import('@/lib/phone')).allow('alerts')
     void post('/assistant/check').then(() => refresh('/assistant'), () => {})
     go('assistant')
     await refresh('/state')
@@ -310,6 +336,7 @@ export function Onboarding({ state }: { state: AppState }) {
           </fieldset>
         )}
       </div>
+      {ask && <p className="mt-6 border-t pt-5 text-sm text-muted-foreground">{t('onboard.alerts')}</p>}
       <Button size="lg" className="mt-7 h-11 w-full" disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending && <LoaderCircle className="animate-spin" />}{t('onboard.go')}</Button>
     </Portal>
   )

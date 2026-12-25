@@ -30,7 +30,7 @@ export async function quickCheck(gateway: string) {
   return { gateway: gw, internet: net, verdict: verdict(gw, net) }
 }
 
-export interface Signal { rssi: number; noise: number | null; linkMbps: number; channel: number; band: '2.4' | '5' | '6'; widthMhz: number; quality: number }
+export interface Signal { rssi: number; noise: number | null; linkMbps: number; channel: number; band: '2.4' | '5' | '6'; widthMhz: number | null; quality: number }
 export const quality = (rssi: number) => Math.max(0, Math.min(100, Math.round(((rssi + 90) / 45) * 100)))
 
 export async function wifiSignal(): Promise<Signal | null> {

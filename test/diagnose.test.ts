@@ -136,3 +136,9 @@ test('a router firewall that is off is suggested, never switched on by itself', 
   assert.equal(mayApply(f, { on: true, dns: true, wifi: true, security: true, restart: true, quietStart: 3, quietEnd: 6 }, new Date(2026, 0, 1, 4)), false)
   for (const c of [toggle('low'), toggle('off', ['off', 'Strong'])]) assert.equal(find(c, 'firewall_off'), undefined)
 })
+
+test('a new device nobody named is called by its address, not by the id that stands in for one', () => {
+  const fresh = (mac: string) => find(ctx({ snapshot: { devices: [{ mac, name: '', isNew: true, online: true }] } } as unknown as Partial<Context>), 'new_devices')!.data
+  assert.equal(fresh('02:00:C0:A8:01:1C')!.name, '192.168.1.28')
+  assert.equal(fresh('AA:BB:CC:DD:EE:03')!.name, 'AA:BB:CC:DD:EE:03')
+})

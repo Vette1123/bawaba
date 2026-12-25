@@ -1,5 +1,5 @@
 import type { Snapshot } from './session.ts'
-import type { LanSettings, Toggle, WifiNetwork } from './drivers/types.ts'
+import { macLabel, type LanSettings, type Toggle, type WifiNetwork } from './drivers/types.ts'
 import { suits, type DnsFilter } from './dns-filters.ts'
 import type { DnsResult } from './tools/dns.ts'
 import type { Neighbor, PingStats, Signal, Verdict } from './tools/net.ts'
@@ -151,7 +151,7 @@ function router(ctx: Context): Finding[] {
     if (t.id === 'firewall' && t.value === 'off' && t.options.includes('low')) out.push({ id: 'firewall_off', key: 'firewall_off', area: 'security', level: 'tip', data: {}, action: { method: 'setToggle', args: { id: t.id, value: 'low' }, impact: 'none' } })
   }
   const fresh = ctx.snapshot.devices.filter((d) => d.isNew && d.online)
-  if (fresh.length) out.push({ id: 'new_devices', key: `new_devices:${fresh.map((d) => d.mac).sort().join()}`, area: 'devices', level: 'tip', data: { count: fresh.length, name: fresh[0]!.name || fresh[0]!.mac } })
+  if (fresh.length) out.push({ id: 'new_devices', key: `new_devices:${fresh.map((d) => d.mac).sort().join()}`, area: 'devices', level: 'tip', data: { count: fresh.length, name: fresh[0]!.name || macLabel(fresh[0]!.mac) } })
   return out
 }
 

@@ -1,7 +1,8 @@
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
-import { api, MAC_ONLY, OPEN_WHILE_LOCKED } from './api.ts'
+import { OPEN_WHILE_LOCKED, problem } from './api.ts'
+import { api, MAC_ONLY } from './mac.ts'
 import { leave, timed } from './access.ts'
 import { auto } from './autosign.ts'
 import { appLock } from './applock.ts'
@@ -121,11 +122,8 @@ async function respond(lan: boolean, req: IncomingMessage, res: ServerResponse) 
     const body = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await readJson(req)
     send(res, 200, await handler(body, who))
   } catch (e) {
-    const code = e instanceof RouterError ? e.code : e instanceof SyntaxError ? 'invalid' : 'internal'
-    if (code === 'internal') console.error(`${req.method} ${url.pathname}:`, e)
-    send(res, STATUS[code] ?? (code === 'internal' ? 500 : 409), {
-      error: { code, message: code === 'internal' ? 'Something broke in Bawaba. The terminal has the details.' : (e as Error).message, ...(e instanceof RouterError ? { detail: e.detail } : {}) },
-    })
+    const error = problem(e, `${req.method} ${url.pathname}`)
+    send(res, STATUS[error.code] ?? (error.code === 'internal' ? 500 : 409), { error })
   }
 }
 const server = http.createServer(answer(false))

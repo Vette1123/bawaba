@@ -52,7 +52,7 @@ export class AnyRouter implements Driver {
 
   async info(): Promise<RouterInfo> {
     const page = await this.http.request('/', { timeoutMs: 6000 }).catch(() => null)
-    return { vendor: '', model: guessModel(page) || 'Router' }
+    return { vendor: '', model: guessModel(page) }
   }
 
   #own() {
@@ -62,7 +62,7 @@ export class AnyRouter implements Driver {
 
   async devices(): Promise<Device[]> {
     const own = this.#own()
-    if (!own) throw new RouterError('unreachable', 'This Mac is not on the router\'s network.')
+    if (!own) throw new RouterError('unreachable', 'Not on the router\'s network.')
     const table = async () => parseArp(await arpText())
     const all = neighbours(own), inside = new Set([...all, own.address])
     const full = performance.now() - this.#swept > 60_000 || !this.#swept
@@ -70,7 +70,7 @@ export class AnyRouter implements Driver {
     await knock(full ? all : (await table()).filter((r) => inside.has(r.ip) && !r.self).map((r) => r.ip))
     await new Promise((r) => setTimeout(r, full ? 1500 : 500))
     const rows = (await table()).filter((r) => inside.has(r.ip) && r.ip !== this.http.host)
-    if (!rows.length) throw new RouterError('unreachable', 'This Mac sees nobody on the network.')
+    if (!rows.length) throw new RouterError('unreachable', 'Nobody answers on this network.')
     void this.#learn(rows.filter((r) => r.fresh && !r.self))
     return rows.map((r) => ({
       mac: r.mac, ip: r.ip, hostname: this.#names.get(r.mac)?.name ?? '', band: 'unknown', online: r.fresh || r.self, blocked: false,

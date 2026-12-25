@@ -2,11 +2,11 @@ import { db, logEvent, setting } from './db.ts'
 import { createDriver, identify } from './drivers/registry.ts'
 import { RouterHttp } from './drivers/http.ts'
 import {
-  isRandomMac, OPTIONAL, RouterError, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
+  ipMac, isRandomMac, macLabel, OPTIONAL, RouterError, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
 } from './drivers/types.ts'
 import { notify } from './notify.ts'
-import { hardwarePin, later, ownIps, realMacs } from './os.ts'
 import { forgetProvider } from './isp.ts'
+import { hardwarePin, later, ownIps, ownName, PACE, realMacs, whenUnsure } from './os.ts'
 import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 
 export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number; mac?: string | null }
@@ -143,7 +143,7 @@ class Session {
     const { found, hardware, mac, known } = await this.locate(host, !creds, as.id)
     const id = known?.id ?? `${found.family}@${host}${mac ? `#${mac}` : ''}`
     let pin = known?.pin ?? undefined
-    pin = creds ? pinFor(pin, found.secure, hardware) : hardware ?? undefined
+    pin = creds ? pinFor(pin, found.secure, hardware ?? whenUnsure(pin)) : hardware ?? undefined
     const http = new RouterHttp(host, { secure: found.secure, ...(creds && { pin: found.secure ? pin : undefined, onPin: (fp: string) => (pin = fp) }) })
     const driver = createDriver(found.family, http)
     try {
@@ -173,7 +173,7 @@ class Session {
     this.#last = null
     this.#tick = 0
     this.signedOut = false
-    logEvent(id, 'connected', { model: found.model })
+    logEvent(id, !creds ? 'watching' : 'connected', { model: found.model })
     forgetProvider()
     await this.poll()
     if (creds && remember) await saveLogin(id, creds)
@@ -290,13 +290,13 @@ class Session {
       if (d.online || !k) upsert.run(router.id, d.mac, d.hostname, d.ip, d.band, now, d.online ? now : 0, firstScan || isSelf ? 1 : 0)
       if (!k && !firstScan && d.online && !isSelf) {
         logEvent(router.id, 'device_joined', { mac: d.mac, name: d.hostname })
-        if (snap.door === 'open') notify('joined', { name: d.hostname || d.mac }, 'devices')
+        if (snap.door === 'open') notify('joined', { name: d.hostname || macLabel(d.mac) }, 'devices')
       }
       const old = last?.dev.get(d.mac)
       const rx = delta(d.rxBytes, old?.rx), tx = delta(d.txBytes, old?.tx)
-      if (d.online && secs) addUsage.run(router.id, d.mac, hour, rx, tx, Math.round(Math.min(secs, 180)))
+      if (d.online && secs) addUsage.run(router.id, d.mac, hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
       return {
-        ...d, isSelf, randomMac: isRandomMac(d.mac), name: k?.name || d.hostname || '',
+        ...d, isSelf, randomMac: isRandomMac(d.mac) && d.mac !== ipMac(d.ip), name: k?.name || d.hostname || (isSelf ? ownName() : ''),
         isNew: !isSelf && !firstScan && !(k?.seen_ack ?? 0), pausedUntil: blocks.get(d.mac)?.find((b) => b.reason === 'pause')?.until ?? null,
         blockedBy: blocks.get(d.mac)?.map((b) => b.reason) ?? [], group: k?.grp ?? null, allowance: allowed.get(d.mac) ?? null,
         firstSeen: k?.first_seen ?? now, lastSeen: d.online ? now : k?.last_seen ?? 0,
@@ -305,7 +305,7 @@ class Session {
     })
     if (snap.wan?.rxBytes !== undefined && last && secs) {
       const rx = delta(snap.wan.rxBytes, last.rx), tx = delta(snap.wan.txBytes, last.tx)
-      addUsage.run(router.id, '', hour, rx, tx, Math.round(Math.min(secs, 180)))
+      addUsage.run(router.id, '', hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
       snap.wan = { ...snap.wan, rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs }
     }
     db.exec('COMMIT')
@@ -341,7 +341,7 @@ async function loop() {
     console.error('poll failed:', (e as Error).message)
   } finally {
     running = false
-    timer = later(loop, listeners.size ? 8_000 : 60_000)
+    timer = later(loop, listeners.size ? 8_000 : PACE.idleMs)
   }
 }
 export const wake = () => { clearTimeout(timer); timer = later(loop, 0) }

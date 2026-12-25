@@ -1,4 +1,3 @@
-import { aiAccess, callAi, shareReport } from './ai.ts'
 import { autopilot, apply, benchmarkDns, checkup, dismiss, dnsFilters, history, lastReport, lastRun, undo } from './assistant.ts'
 import { block, cutEveryone, extraTime, kick, leave, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
 import { appLock } from './applock.ts'
@@ -9,16 +8,13 @@ import { normMac, RouterError } from './drivers/types.ts'
 import { healthHistory } from './health.ts'
 import { provider } from './isp.ts'
 import { hasLogin, loadLogin } from './keychain.ts'
-import { nativeKey } from './native.ts'
-import { addPush, dropPush, pushKey, sendPush } from './notify.ts'
-import { newCode, phoneState, setPhone, unpair, type Caller } from './phone.ts'
+import type { Caller } from './phone.ts'
+import { shareReport } from './report.ts'
 import { auto } from './autosign.ts'
 import { appRoot, authenticate } from './os.ts'
 import { FILTERS } from './dns-filters.ts'
-import { openAtLogin, opensAtLogin } from './startup.ts'
 import { emit, gatewayIp, hardwarePin, refused, runJobs, savedRouters, session } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
-import { macDns, setMacDns } from './tools/mac-dns.ts'
 import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
 import { speedTest, type SpeedResult } from './tools/speed.ts'
 
@@ -43,9 +39,9 @@ export const api: Record<string, Handler> = {
   'GET /state': async (_, who) => { const gateway = await gatewayIp(); return {
     locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
     ...(!who.phone && appLock.locked ? {} : {
-      routers: await routers(gateway), active: session.router?.id ?? null, auto: auto.status(), gateway, nativeKey: who.phone ? '' : nativeKey,
+      routers: await routers(gateway), active: session.router?.id ?? null, auto: auto.status(), gateway,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
-      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), isp: provider(), atLogin: opensAtLogin(), root: appRoot },
+      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), watch: setting.get('watch', true), isp: provider(), root: appRoot },
     }),
   } },
   'POST /unlock': () => appLock.unlock(),
@@ -134,13 +130,11 @@ export const api: Record<string, Handler> = {
   'POST /assistant/apply': (a) => apply(text(a.key, 'Recommendation', 400), 'user'),
   'POST /assistant/undo': (a) => undo(int(a.id, 'Change', 1, 1e9)),
   'POST /assistant/dismiss': (a) => dismiss(text(a.key, 'Recommendation', 400), a.on !== false),
-  'POST /settings': (a, who) => {
-    if ((a.atLogin !== undefined || a.ai !== undefined) && who.phone) throw new RouterError('invalid', 'This is changed on the Mac.')
+  'POST /settings': (a) => {
     if (a.dnsFilters !== undefined) setting.set('dnsFilters', Array.isArray(a.dnsFilters) && a.dnsFilters.every((f) => FILTERS.includes(f)) ? FILTERS.filter((f) => (a.dnsFilters as string[]).includes(f)) : bad('Unknown DNS filter.'))
     if (a.notifications !== undefined) setting.set('notifications', bool(a.notifications, 'notifications'))
     if (a.lang !== undefined) setting.set('lang', a.lang === 'ar' ? 'ar' : 'en')
-    if (a.ai !== undefined) setting.set('ai', ['off', 'read', 'full'].includes(a.ai as string) ? a.ai : bad('Unknown AI access level.'))
-    if (a.atLogin !== undefined) openAtLogin(bool(a.atLogin, 'atLogin'))
+    if (a.watch !== undefined) setting.set('watch', bool(a.watch, 'watch'))
     if (a.onboarded !== undefined) setting.set('onboarded', bool(a.onboarded, 'onboarded'))
     if (a.autopilot !== undefined) {
       const p = a.autopilot as Args
@@ -158,23 +152,6 @@ export const api: Record<string, Handler> = {
   },
   'POST /settings/app-lock': (a) => appLock.enable(bool(a.on, 'on')),
 
-  // phones
-  'GET /phone': () => phoneState(),
-  'POST /phone': (a) => { setPhone(bool(a.on, 'on')); return phoneState() },
-  'POST /phone/code': () => newCode(),
-  'POST /phone/forget': (a, who) => { unpair(who.phone ?? int(a.id, 'Phone', 1, 1e9)); return { ok: true } },
-  'GET /push/key': () => ({ key: pushKey() }),
-  'POST /push': (a, who) => {
-    const s = (a.sub ?? {}) as { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
-    if (!/^https:\/\/[a-z0-9.-]+\.(googleapis\.com|apple\.com|mozilla\.com|windows\.com)\//i.test(s.endpoint ?? '')) bad('Unknown alert service.')
-    addPush(who.phone ?? null, { endpoint: text(s.endpoint, 'Address', 2000), keys: { p256dh: text(s.keys?.p256dh, 'Key', 200), auth: text(s.keys?.auth, 'Key', 100) } })
-    return { ok: true }
-  },
-  'POST /push/off': (a) => { dropPush(text(a.endpoint, 'Address', 2000)); return { ok: true } },
-  'POST /push/test': () => sendPush({ title: 'Bawaba', body: '👋', url: '#/home', tag: 'test' }).then(() => ({ ok: true })),
-
-  // AI apps
-  'POST /ai': (a) => callAi(text(a.tool, 'Tool', 60), a.args),
   'GET /report': () => ({ text: shareReport() }),
 
   // tools
@@ -185,15 +162,6 @@ export const api: Record<string, Handler> = {
   'POST /tools/ping': (a) => ping(host(a.host), 10),
   'POST /tools/trace': (a) => traceroute(host(a.host)),
   'POST /tools/mtu': () => findMtu(),
-  // This Mac's own DNS, so a phone does not get to change it.
-  'GET /mac-dns': () => macDns(),
-  'POST /mac-dns': async (a, who) => {
-    if (who.phone) throw new RouterError('invalid', 'The DNS of the Mac is changed on the Mac.')
-    const ips = Array.isArray(a.ips) && !a.ips.length ? [] : validIps(a.ips), was = await macDns(), now = await setMacDns(ips)
-    // The old servers stay in the log, for an owner who had typed their own.
-    logEvent(session.router?.id ?? null, 'mac_dns', { dns: ips.join(', ') || null, was: was?.servers.join(', ') || null })
-    return now
-  },
   'GET /tools/public-ip': () => publicIp(),
   'GET /tools/signal': async (_, who) => {
     if (!who.mac) return wifiSignal()
@@ -209,7 +177,11 @@ export const api: Record<string, Handler> = {
   'GET /speed': () => (db.prepare("SELECT data FROM runs WHERE kind = 'speed' ORDER BY id DESC LIMIT 30").all() as { data: string }[]).map((r) => JSON.parse(r.data)),
   'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { db.prepare('INSERT INTO runs (at, kind, data) VALUES (?, ?, ?)').run(r.at, 'speed', JSON.stringify(r)); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.') }).finally(() => { speeding = null })),
 }
+/** What the screens are told when something goes wrong. The full story of a bug stays in the log. */
+export function problem(e: unknown, route: string) {
+  const code = e instanceof RouterError ? e.code : e instanceof SyntaxError ? 'invalid' : 'internal'
+  if (code === 'internal') console.error(`${route}:`, e)
+  return { code, message: code === 'internal' ? 'Something broke in Bawaba. The log has the details.' : (e as Error).message, ...(e instanceof RouterError ? { detail: e.detail } : {}) }
+}
 /** Reachable while the app lock is on. */
 export const OPEN_WHILE_LOCKED = new Set(['GET /state', 'POST /unlock'])
-/** A phone can do everything but decide who else gets in, or work the lock of the Mac. */
-export const MAC_ONLY = new Set(['GET /phone', 'POST /phone', 'POST /phone/code', 'POST /settings/app-lock', 'POST /unlock', 'POST /lock', 'POST /trust'])

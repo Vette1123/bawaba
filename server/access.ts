@@ -1,5 +1,5 @@
 import { db, logEvent, setting } from './db.ts'
-import { normMac, RouterError } from './drivers/types.ts'
+import { macLabel, normMac, RouterError } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { later } from './os.ts'
 import { everyPoll, ownMacs, selfMacs, session, wake } from './session.ts'
@@ -25,12 +25,12 @@ export const blocksFor = (router: string) => db.prepare('SELECT mac, reason, unt
 export const schedules = (router: string) => db.prepare('SELECT id, mac, days, start, stop, enabled FROM schedules WHERE router = ?').all(router) as unknown as Schedule[]
 /** The router itself is out of reach, so whatever comes next would fail too. */
 const gone = (e: unknown) => ['unreachable', 'expired', 'session_busy'].includes((e as RouterError | undefined)?.code ?? '')
-const nameOf = (mac: string) => session.snapshot?.devices.find((d) => d.mac === mac)?.name || mac
+const nameOf = (mac: string) => session.snapshot?.devices.find((d) => d.mac === mac)?.name || macLabel(mac)
 
 /** `by` is the phone that asked, which must not cut itself off either. */
 export function protect(mac: string, by?: string) {
-  if (selfMacs().has(mac)) throw new RouterError('invalid', 'That is this Mac. Bawaba will not cut off the machine it runs on.')
-  if (mac === by) throw new RouterError('invalid', 'That is the phone in your hand. Do it from the Mac.')
+  if (selfMacs().has(mac)) throw new RouterError('invalid', 'Bawaba runs on that device, so it will not cut it off.')
+  if (mac === by) throw new RouterError('invalid', 'That is the phone in your hand. Do it from another device.')
 }
 
 export const dayOf = (at: Date) => `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`
@@ -239,7 +239,7 @@ export async function cutEveryone(on: boolean) {
   const { router, driver } = session.need()
   const devices = session.snapshot?.devices ?? []
   const self = devices.find((d) => d.isSelf && d.online)
-  if (on && !self) throw new RouterError('invalid', "This Mac isn't in the router's device list, so cutting everyone could cut you off too.")
+  if (on && !self) throw new RouterError('invalid', "Bawaba can't find its own device in the router's list, so cutting everyone could cut you off too.")
   const own = ownMacs()
   const restore = async () => { for (const b of blocksFor(router.id).filter((b) => b.reason === 'everyone')) await setReason(b.mac, 'everyone', false) }
   // Set before the first cut and cleared after the last restore, so the way back is on screen the whole time.
@@ -299,6 +299,26 @@ export function inWindow(s: Pick<Schedule, 'days' | 'start' | 'stop'>, at: Date)
   const today = String(at.getDay()), yesterday = String((at.getDay() + 6) % 7)
   if (s.start < s.stop) return s.days.includes(today) && m >= s.start && m < s.stop
   return (s.days.includes(today) && m >= s.start) || (s.days.includes(yesterday) && m < s.stop)
+}
+
+/** The next moment something here has to happen on time. A phone sleeps in between, so it must know when to wake up. */
+export function nextChange(router: string, now: Date, devices: { mac: string; online: boolean; allowance: { minutes: number; used: number } | null }[]): number | null {
+  const at: number[] = blocksFor(router).flatMap((b) => b.until ?? [])
+  const p = priority(router)
+  if (p) at.push(p.until)
+  for (const x of db.prepare('SELECT until FROM passes WHERE router = ?').all(router) as { until: number }[]) at.push(x.until)
+  for (const s of schedules(router)) {
+    if (s.enabled) for (let d = -1; d <= 7; d++) {
+      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d)
+      if (!s.days.includes(String(day.getDay()))) continue
+      const edge = (minutes: number, later = 0) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + later, 0, minutes).getTime()
+      at.push(...[edge(s.start), edge(s.stop, s.start < s.stop ? 0 : 1)].filter((t) => t > now.getTime()))
+    }
+  }
+  const held = new Set(blocksFor(router).filter((b) => b.reason === 'allowance').map((b) => b.mac))
+  if (held.size) at.push(midnightAfter(now))
+  for (const d of devices) if (d.online && d.allowance && !held.has(d.mac)) at.push(now.getTime() + Math.max(0, d.allowance.minutes - d.allowance.used) * 60_000)
+  return at.length ? Math.min(...at) : null
 }
 
 /** Who should be off right now because of a clock, given what the owner already waved through. */

@@ -1,5 +1,5 @@
-import type { RouterError } from './drivers/types.ts'
-import { gatewayIp, hardwarePin, placeOf } from './os.ts'
+import { RouterError } from './drivers/types.ts'
+import { certain, gatewayIp, hardwarePin, placeOf } from './os.ts'
 import { savedRouters, session } from './session.ts'
 
 export interface AutoStatus { id: string; trying: boolean; code?: string }
@@ -67,7 +67,10 @@ export const auto = autoSignIn({
   saved: savedRouters,
   current: () => session.router && { id: session.router.id, gone: ['unreachable', 'elsewhere'].includes(session.snapshot?.error?.code ?? '') },
   signedOut: () => session.signedOut || session.connecting,
-  signIn: (id) => session.connectSaved(id).then(
+  signIn: (id) => certain(savedRouters().find((r) => r.id === id)).then((ok) => {
+    if (!ok) throw new RouterError('cert_changed', 'This may be another router at the same address.', { noLogin: true })
+    return session.connectSaved(id)
+  }).then(
     () => console.log('Signed in to the router.'),
     (e: Error) => { console.log(`Not signed in: ${e.message}`); throw e },
   ),

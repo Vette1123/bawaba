@@ -107,3 +107,10 @@ test('new router settings are checked before they reach the router', async (t) =
   assert.equal(seen.length, 3)
   session.driver = null
 })
+
+test('a phone cannot open the door to AI apps or change what starts on the Mac', async () => {
+  const { api, MAC_ONLY } = await import('../server/mac.ts')
+  assert.ok(MAC_ONLY.has('POST /trust'))
+  for (const body of [{ ai: 'full' }, { atLogin: true }, { atLogin: false }]) assert.throws(() => (api['POST /settings'] as (a: object, who: object) => unknown)(body, { phone: 1 }), { code: 'invalid' })
+  assert.throws(() => (api['POST /settings'] as (a: object, who: object) => unknown)({ atLogin: 'yes' }, {}), { code: 'invalid' })
+})

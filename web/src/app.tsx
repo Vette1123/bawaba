@@ -3,13 +3,13 @@ import { toast } from 'sonner'
 import { Failure } from './components/bits.tsx'
 import { Safe } from './components/safe.tsx'
 import { Shell } from './components/shell.tsx'
-import { DEMO, me, useGet, useLive, useStream, type AppState } from './lib/api.ts'
+import { APK, APP, DEMO, me, useGet, useLive, useStream, type AppState } from './lib/api.ts'
 import { useI18n } from './lib/i18n.tsx'
 import { usePwa } from './lib/pwa.ts'
 import { useRoute } from './lib/route.ts'
 import { isp } from './lib/say.ts'
 import { Assistant } from './pages/assistant.tsx'
-import { Connect, Locked, Onboarding, Pair } from './pages/connect.tsx'
+import { Connect, Locked, Onboarding, Pair, Reach } from './pages/connect.tsx'
 import { Devices } from './pages/devices.tsx'
 import { Dns } from './pages/dns.tsx'
 import { Guide } from './pages/guide.tsx'
@@ -36,7 +36,9 @@ export function App() {
   isp.id = s?.settings?.isp ?? null
   const { update } = usePwa()
   useEffect(() => { if (update) toast(t('app.update'), { duration: Infinity, action: { label: t('app.update.go'), onClick: () => location.reload() } }) }, [update, t])
+  const phone = useLive('phone'), fresh = useLive('fresh')
   const inside = !!s && !s.locked && !!s.active
+  useEffect(() => { if (fresh && inside && s?.settings.onboarded) toast(t('here.new'), { id: 'fresh', duration: 12_000, action: { label: t('here.new.get'), onClick: () => { location.href = APK } } }) }, [fresh, inside, s?.settings.onboarded, t])
   useStream(inside)
   const snap = useLive('snapshot')
 
@@ -48,8 +50,9 @@ export function App() {
 
   if (state.error?.code === 'unpaired') return <Pair />
   if (state.error && !s) return <main className="mx-auto max-w-xl px-6 pt-32"><Failure error={state.error} retry={() => void state.refetch()} /></main>
-  if (!s) return null
+  if (!s || (APP && !DEMO && !phone)) return null
   if (s.locked) return <Locked />
+  if (phone && !(phone.network && (phone.wifi || s.active))) return <Reach phone={phone} />
   if (!s.active || route === 'connect') return <Connect state={s} />
   if (!s.settings.onboarded) return <Onboarding state={s} />
   if (route === 'mini') return <Mini />

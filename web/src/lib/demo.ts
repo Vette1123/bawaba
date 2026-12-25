@@ -1,4 +1,4 @@
-import type { AppState, AssistantState, DeviceView, DnsPreset, DnsResult, Finding, Health, LanSettings, LogEvent, PortForward, Scan, Schedule, Snapshot, SpeedResult, Toggle, Usage, UsageByDevice, WifiNetwork } from './api.ts'
+import type { AppState, AssistantState, DeviceView, DnsPreset, DnsResult, Finding, Health, LanSettings, LogEvent, Phone, PortForward, Scan, Schedule, Snapshot, SpeedResult, Toggle, Usage, UsageByDevice, WifiNetwork } from './api.ts'
 import { ApiError } from './api.ts'
 
 /**
@@ -57,7 +57,7 @@ const snapshot = (): Snapshot => {
     info: { vendor: 'Huawei', model: 'DN8245V-56', firmware: 'V5R021 (demo)', serial: 'DEMO0000', uptimeSec: WORST ? 40_000_000 : 11 * 86_400 + 18_000, cpuPct: 12, memPct: WORST ? 99 : 58, temperatureC: WORST ? 88 : 47 },
     devices, ...(WATCH ? {} : { line: SIM ? sim : { kind: 'dsl' as const, up: true, mode: 'VDSL2', downKbps: WORST ? 999_999 : 70_400, upKbps: 7_900, snrDownDb: WORST ? 2.1 : 9.4, snrUpDb: 8.2, attenuationDownDb: 14.5, crcDown: 12 } }),
     wan: { connected: true, type: 'PPPoE', ip: '203.0.113.24', rxBps: wave * 1e6 * (WORST ? 60 : 1), txBps: (1.4 + 1.1 * noise(n + 50)) * 1e6 },
-    ...(WATCH ? { info: { vendor: '', model: 'Router' }, wan: { connected: true }, devices: devices.map((d) => ({ ...d, band: 'unknown' as const, rssiDbm: undefined, connectedSec: undefined, limitDownMbps: undefined, blocked: false, blockedBy: [], pausedUntil: null, allowance: null })) } : {}),
+    ...(WATCH ? { info: { vendor: '', model: '' }, wan: { connected: true }, devices: devices.map((d) => ({ ...d, band: 'unknown' as const, rssiDbm: undefined, connectedSec: undefined, limitDownMbps: undefined, blocked: false, blockedBy: [], pausedUntil: null, allowance: null })) } : {}),
     ...(WORST ? { error: { code: q.get('error') ?? 'unreachable', message: 'The router did not answer.' } } : {}),
   }
 }
@@ -134,7 +134,7 @@ const app: AppState = {
     { id: 'family', host: '192.168.8.1', family: 'huawei-lte', model: 'B315s-608', name: WORST ? null : 'Family house', username: 'admin', last_used: start - 20 * DAY, here: false, saved: false, refused: false },
   ],
   supported: [{ id: 'huawei-ont', models: ['DN8245V-56'] }],
-  settings: { notifications: true, appLock: false, dnsFilters: [], autopilot: { on: q.get('screen') !== 'onboarding', dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], onboarded: q.get('screen') !== 'onboarding', ai: 'read', isp: 'we', atLogin: false, root: '~/bawaba' },
+  settings: { notifications: true, appLock: false, dnsFilters: [], autopilot: { on: q.get('screen') !== 'onboarding', dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], watch: true, onboarded: q.get('screen') !== 'onboarding', ai: 'read', isp: 'we', atLogin: false, root: '~/bawaba' },
 }
 
 const e = (h: number, kind: string, data: LogEvent['data'] = {}): LogEvent => ({ id: Math.round(h * 1000), at: start - h * HOUR, kind, data })
@@ -271,6 +271,14 @@ export async function demoRequest(method: string, path: string, body?: unknown):
   if (!f) return { ok: true }
   await wait(60)
   return structuredClone((await f((body ?? {}) as Body, url.searchParams)) ?? { ok: true })
+}
+
+/** The app's own screens with made-up answers: ?phone=wifi, ?phone=network, or ?phone=off for a phone that allows nothing. */
+export function demoPhone(on: (type: never, data: never) => void) {
+  const p = q.get('phone'), ok = p !== 'off'
+  const phone: Phone = { version: '1.0.0', wifi: p !== 'wifi', network: p !== 'network', alerts: ok, location: ok, battery: ok, store: false }
+  on('phone' as never, phone as never)
+  if (!ok) on('fresh' as never, '1.1.0' as never)
 }
 
 export function demoStream(on: (type: never, data: never) => void) {

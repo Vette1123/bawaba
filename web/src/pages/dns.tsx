@@ -11,9 +11,10 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Progress } from '@/components/ui/progress'
 import { toast } from 'sonner'
-import { call, post, refresh, useCall, useGet, useLive, type DnsFilter, type DnsPreset, type DnsResult, type LanSettings } from '@/lib/api'
+import { APP, call, post, refresh, useCall, useGet, useLive, type DnsFilter, type DnsPreset, type DnsResult, type LanSettings } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
+import { go } from '@/lib/route'
 import { blocks, FILTERS, suits } from '../../../server/dns-filters.ts'
 
 /** Speed is not a choice here because it always counts: the fastest service that does everything ticked is the one recommended. */
@@ -84,9 +85,9 @@ export function Dns({ state, snapshot }: ViewProps) {
   const { data } = useGet<{ presets: DnsPreset[]; last: { at: number; data: DnsResult[] } | null }>('/dns')
   const caps = snapshot?.capabilities ?? []
   const lan = useCall<LanSettings>('lan', caps.includes('lan'))
-  // A router whose DNS cannot be changed from here still leaves this Mac's own.
-  const own = !caps.includes('setLan') && !AWAY
-  const mac = useGet<{ service: string; servers: string[] } | null>('/mac-dns')
+  // A router whose DNS cannot be changed from here still leaves this Mac's own. Android lets no app change a phone's.
+  const own = !caps.includes('setLan') && !AWAY && !APP
+  const mac = useGet<{ service: string; servers: string[] } | null>('/mac-dns', { enabled: !APP })
   const tick = useLive('dns') as Tick | undefined
   const [live, setLive] = useState<DnsResult[]>([])
   // Ticks show at once: waiting for the server would make a second quick tick drop the first.
@@ -101,7 +102,7 @@ export function Dns({ state, snapshot }: ViewProps) {
     if (!caps.includes('setLan')) return
     await call('setLan', r.id === 'router' ? { dnsAuto: true } : { dnsAuto: false, dns: r.ips.slice(0, 2) })
     await refresh('call:lan')
-  }, (r) => { const name = r.id === 'router' ? t('dns.router') : r.name; if (own) return t('dns.mac.applied', { name }); if (caps.includes('setLan')) return t('dns.applied', { name }); toast.info(t('dns.manual', { ips: r.ips.join(', ') }), { duration: 12_000 }); return undefined })
+  }, (r) => { const name = r.id === 'router' ? t('dns.router') : r.name; if (own) return t('dns.mac.applied', { name }); if (caps.includes('setLan')) return t('dns.applied', { name }); if (snapshot?.router.family === 'any') toast.info(t('dns.sign'), { duration: 12_000, action: { label: t('rt.watch.sign'), onClick: () => go('connect') } }); else toast.info(t('dns.manual', { ips: r.ips.join(', ') }), { duration: 12_000 }); return undefined })
 
   const follow = useAct(async () => { await post('/mac-dns', { ips: [] }); await refresh('/mac-dns') }, t('dns.mac.applied', { name: t('dns.router') }))
 
@@ -111,7 +112,7 @@ export function Dns({ state, snapshot }: ViewProps) {
     ...(data?.presets ?? []).map((p) => ({ ...p, ips: p.ips.filter((x): x is string => !!x) })),
     ...state.settings.customDns.map((c, i) => ({ id: `custom-${i}`, kind: 'custom' as const, ...c })),
   ]
-  const rows = known.map((k) => ({ ...k, ...results.find((r) => r.id === k.id) })).sort((a, b) => (a.score ?? 9e9) - (b.score ?? 9e9))
+  const rows = known.map((k) => ({ ...results.find((r) => r.id === k.id), ...k })).sort((a, b) => (a.score ?? 9e9) - (b.score ?? 9e9))
   const fits = (r: Row) => suits(r.id, want)
   const best = test.isPending ? undefined : rows.find((r) => fits(r) && r.score != null && (r.lossPct ?? 0) < 20)
   const max = Math.max(1, ...rows.map((r) => r.score ?? 0))
@@ -123,7 +124,7 @@ export function Dns({ state, snapshot }: ViewProps) {
         <DnsWants own={own} value={want} onChange={(dnsFilters) => { setPicked(dnsFilters); saveSettings.mutate({ dnsFilters }, { onError: () => setPicked(null) }) }} />
         <Button size="lg" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending && <LoaderCircle className="animate-spin" />}{t('dns.test')}</Button>
       </div>
-      {!own && !AWAY && !!mac.data?.servers.length && (
+      {!own && !AWAY && !APP && !!mac.data?.servers.length && (
         <p className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y py-3">
           <span className="min-w-0 max-w-[62ch] flex-1">{t('dns.mac.own', { ips: mac.data.servers.join(', ') })}</span>
           <Button variant="outline" disabled={follow.isPending} onClick={() => follow.mutate()}>{t('dns.mac.follow')}</Button>

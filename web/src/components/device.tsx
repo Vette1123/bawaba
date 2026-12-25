@@ -14,7 +14,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { call, isMine, post, refresh, useGet, type DeviceView, type Schedule, type Snapshot, type Usage } from '@/lib/api'
+import { call, isMine, macLabel, post, refresh, useGet, type DeviceView, type Schedule, type Snapshot, type Usage } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 
 const KIND: [RegExp, LucideIcon][] = [
@@ -130,8 +130,8 @@ const DAILY = [0, 60, 120, 180, 240]
 
 function DailyTime({ device: d }: { device: DeviceView }) {
   const { t, duration, num } = useI18n()
-  const save = useAct((minutes: number) => post('/device/allowance', { mac: d.mac, minutes }), t('saved'))
-  const extra = useAct(() => post('/device/extra-time', { mac: d.mac, minutes: 30 }), t('saved'))
+  const save = useAct((minutes: number) => post('/device/allowance', { mac: d.mac, minutes }), t('saved.here'))
+  const extra = useAct(() => post('/device/extra-time', { mac: d.mac, minutes: 30 }), t('saved.here'))
   const a = d.allowance
   return (
     <section>
@@ -227,11 +227,11 @@ function Detail({ device: d, snapshot }: { device: DeviceView; snapshot: Snapsho
   const shown = useNameOf()(d)
   const [group, setGroup] = useState(d.group ?? '')
   const groups = [...new Set(snapshot.devices.flatMap((x) => (x.group ? [x.group] : [])))]
-  const saveGroup = useAct(() => post('/device/group', { mac: d.mac, group }), t('saved'))
+  const saveGroup = useAct(() => post('/device/group', { mac: d.mac, group }), t('saved.here'))
   const [name, setName] = useState(d.name)
   const [hours, setHours] = useState('1')
   const [minutes, setMinutes] = useState('0')
-  const rename = useAct(() => post('/device/rename', { mac: d.mac, name }), t('saved'))
+  const rename = useAct(() => post('/device/rename', { mac: d.mac, name }), t('saved.here'))
   const pause = useAct((m: number) => post('/device/pause', { mac: d.mac, minutes: m }), (m) => t('dev.done.pause', { name: shown, time: duration(m * 60) }))
   const wake = useAct(() => post('/device/wake', { mac: d.mac }), t('dev.wake.done'))
   const canBlock = capabilities.includes('setBlocked') && !isMine(d)
@@ -283,7 +283,7 @@ function Detail({ device: d, snapshot }: { device: DeviceView; snapshot: Snapsho
 
         <Facts className="border-y" rows={[
           ['IP', <span className="ltr">{d.ip}</span>],
-          ['MAC', <span className="ltr">{d.mac}</span>],
+          ['MAC', macLabel(d.mac) === d.mac && <span className="ltr">{d.mac}</span>],
           [t('dev.col.link'), d.band !== 'unknown' && t(`dev.band.${d.band}`)],
           [t('dev.col.signal'), d.rssiDbm !== undefined && d.online ? <SignalBars rssi={d.rssiDbm} /> : null],
           [t('dev.rate'), d.linkMbps ? mbps(d.linkMbps * 1e6) : null],

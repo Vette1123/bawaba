@@ -1,5 +1,5 @@
 import { LoaderCircle, QrCode, Radar } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
 import { cn } from 'cn'
 import { Confirm, Failure, Loading, Page, Section, signalLevel, useAct } from '@/components/bits'
@@ -13,7 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { call, post, refresh, useCall, useGet, type Scan, type Signal, type WifiNetwork } from '@/lib/api'
+import { call, post, refresh, useCall, useGet, useLive, type Scan, type Signal, type WifiNetwork } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
 import { WifiHours } from './router-more.tsx'
@@ -111,7 +111,8 @@ function Network({ network: n, canSet }: { network: WifiNetwork; canSet: boolean
 
 function Air() {
   const { t, num } = useI18n()
-  const scan = useAct(() => post<Scan>('/tools/scan'))
+  const asks = useLive('phone')?.location === false
+  const scan = useAct(async () => { if (asks) await (await import('@/lib/phone')).allow('location'); return post<Scan>('/tools/scan') })
   const d = scan.data
   const band = (label: string, rows: Scan['best24'], mine: number | null) => {
     const max = Math.max(1, ...rows.map((r) => r.load))
@@ -132,7 +133,7 @@ function Air() {
     )
   }
   return (
-    <Section title={t('wifi.air')} hint={t('wifi.air.hint')} actions={<Button variant="secondary" disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? <LoaderCircle className="animate-spin" /> : <Radar />}{t('wifi.scan')}</Button>}>
+    <Section title={t('wifi.air')} hint={asks ? `${t('wifi.air.hint')} ${t('wifi.air.why')}` : t('wifi.air.hint')} actions={<Button variant="secondary" disabled={scan.isPending} onClick={() => scan.mutate()}>{scan.isPending ? <LoaderCircle className="animate-spin" /> : <Radar />}{t('wifi.scan')}</Button>}>
       {d && <div className="mt-2 grid grid-cols-1 gap-x-14 gap-y-8 md:grid-cols-2">{band(t('dev.band.2.4'), d.best24, d.own?.band === '2.4' ? d.own.channel : null)}{band(t('dev.band.5'), d.best5, d.own?.band === '5' ? d.own.channel : null)}</div>}
     </Section>
   )
@@ -146,11 +147,13 @@ function Walk() {
   useEffect(() => { if (on && s) setRange((r) => ({ min: Math.min(r?.min ?? 0, s.rssi), max: Math.max(r?.max ?? -120, s.rssi) })) }, [on, s])
   const pos = (rssi: number) => Math.max(0, Math.min(100, ((rssi + 90) / 60) * 100))
   const level = s ? signalLevel(s.rssi) : null
+  const reading = useRef<HTMLDivElement>(null), shown = on && !!level && !!range
+  useEffect(() => { if (shown) reading.current?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [shown])
   return (
     <Section title={t('wifi.walk')} hint={t(AWAY ? 'wifi.walk.hint.phone' : 'wifi.walk.hint')} actions={<Button variant={on ? 'outline' : 'secondary'} onClick={() => { if (!on) setRange(null); setOn(!on) }}>{t(on ? 'wifi.walk.stop' : 'wifi.walk.start')}</Button>}>
       {on && s === null && <p className="text-muted-foreground">{t(AWAY ? 'wifi.walk.none.phone' : 'wifi.walk.none')}</p>}
       {s && level && range && (
-        <div className="flex flex-col gap-3" aria-live="polite">
+        <div ref={reading} className="flex flex-col gap-3" aria-live="polite">
           <p className="flex flex-wrap items-baseline justify-between gap-x-6"><strong className={cn('text-xl', level === 'weak' ? 'text-warn' : 'text-good')}>{t(`wifi.q.${level}`)}</strong><span><span className="ltr">{s.rssi} dBm</span>, {s.quality}%, {s.band} GHz{s.linkMbps ? `, ${mbps(s.linkMbps * 1e6)}` : ''}</span></p>
           <div className="relative h-5 bg-secondary">
             <div className="absolute inset-y-0 bg-brass-soft" style={{ insetInlineStart: `${pos(range.min)}%`, width: `${pos(range.max) - pos(range.min)}%` }} />

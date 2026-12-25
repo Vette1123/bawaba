@@ -170,3 +170,8 @@
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation-delay: 0ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* With the keyboard up there is no room for the bar, and it would cover what is being searched for. */
+@media (orientation: portrait) and (max-height: 36rem) {
+  body:has(input:focus, textarea:focus) [data-slot='tabs-bar'] { display: none; }
+}

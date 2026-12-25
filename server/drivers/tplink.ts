@@ -21,7 +21,7 @@ const num = (s: string | undefined) => {
   return s && Number.isFinite(n) ? n : undefined
 }
 const tenths = (s: string | undefined) => (num(s) === undefined ? undefined : num(s)! / 10)
-const b64url = (hex: string) => Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex').toString('base64url')
+const b64url = (hex: string) => Buffer.from(hex.length % 2 ? `0${hex}` : hex, 'hex').toString('base64').replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')
 const digits = () => String(Date.now() * 1000 + randomInt(1000)).slice(0, 16)
 /** Replies spell attributes in the router's own capitalisation, which differs between builds. */
 const low = (i: Item): Item => Object.fromEntries(Object.entries(i).map(([k, v]) => [k.toLowerCase(), v]))

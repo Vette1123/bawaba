@@ -1,6 +1,6 @@
 {
   "name": "bawaba",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Control panel for home routers in Egypt, from Huawei, ZTE, TP-Link, Tenda and more: block, pause and limit devices, find the fastest DNS on your line, fix slow Wi-Fi, use it from your phone, and let Claude debug it over MCP.",
   "license": "MIT",
   "author": "Mohamed Gado (https://www.mohamedgado.com)",
@@ -34,7 +34,8 @@
     "dev": "node --watch server/main.ts & vite",
     "build": "vite build",
     "start": "node server/main.ts",
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "fake:router": "node test/fake-router.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

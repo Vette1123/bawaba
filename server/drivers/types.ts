@@ -199,6 +199,7 @@ export const OPTIONAL = [
 export type ErrorCode =
   | 'unreachable' | 'bad_credentials' | 'locked' | 'session_busy' | 'expired' | 'cert_changed' | 'elsewhere'
   | 'rejected' | 'unsupported' | 'invalid' | 'limit_reached' | 'bad_code'
+  | 'app_locked' | 'not_found' | 'needs_location' | 'location_off' | 'needs_network' | 'needs_lock'
 
 export class RouterError extends Error {
   code: ErrorCode
@@ -217,4 +218,8 @@ export function normMac(raw: string): string {
 }
 
 /** Phones hide behind random MACs: second hex digit is 2, 6, A or E. */
+/** Stands in for a hardware address where only the IP address is known, as in the Android app without a sign-in. */
+export const ipMac = (ip: string) => `02:00:${ip.split('.').map((n) => Number(n).toString(16).padStart(2, '0')).join(':')}`.toUpperCase()
+/** What to call a device that has no name: its hardware address, or the IP address that stands in for it. */
+export const macLabel = (mac: string) => (mac.startsWith('02:00:') ? mac.split(':').slice(2).map((x) => parseInt(x, 16)).join('.') : mac)
 export const isRandomMac = (mac: string) => /^.[26AE]/i.test(mac)

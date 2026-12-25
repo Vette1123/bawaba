@@ -18,7 +18,7 @@ export const routerName = (r: { name: string | null; model: string }) => r.name 
 /** Moves Bawaba to another saved router. */
 export function useSwitch() {
   const { t } = useI18n()
-  return useAct(async (r: Saved) => { await post('/connect-saved', { id: r.id }); await refresh('/') }, (r) => t('routers.now', { name: routerName(r) }))
+  return useAct(async (r: Saved) => { await post('/connect-saved', { id: r.id }); await refresh('/') }, (r) => (r.family === 'any' ? t('e.watching') : t('routers.now', { name: routerName(r) })))
 }
 
 /** The router in use, and one tap to any other. */
@@ -37,7 +37,7 @@ export function RouterSwitcher({ state, children }: { state: AppState; children:
           <DropdownMenuItem key={r.id} className="min-h-11 gap-3" onSelect={() => { if (r.id !== state.active) move.mutate(r) }}>
             <Check className={r.id === state.active ? '' : 'invisible'} aria-hidden />
             <span className="min-w-0 flex-1">
-              <span className="block truncate rtl:text-right" dir="auto">{routerName(r)}{r.id === state.active && <span className="sr-only"> ({t('routers.active')})</span>}</span>
+              <span className="block truncate rtl:text-right" dir="auto">{routerName(r)}{r.id === state.active && <span className="sr-only"> ({t(r.family === 'any' ? 'routers.using' : 'routers.active')})</span>}</span>
               <span className="block truncate text-xs text-muted-foreground">{r.here ? t('routers.here') : <span className="ltr">{r.host}</span>}</span>
             </span>
           </DropdownMenuItem>
@@ -53,7 +53,7 @@ export function RouterSwitcher({ state, children }: { state: AppState; children:
 function Rename({ router, onClose }: { router: Saved; onClose: () => void }) {
   const { t } = useI18n()
   const [name, setName] = useState(router.name ?? '')
-  const save = useAct(async () => { await post('/router/rename', { id: router.id, name }); await refresh('/state'); onClose() }, t('saved'))
+  const save = useAct(async () => { await post('/router/rename', { id: router.id, name }); await refresh('/state'); onClose() }, t('saved.here'))
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent>
@@ -117,7 +117,7 @@ export function RouterList({ state, lost }: { state: AppState; lost: boolean }) 
             <div className="min-w-0 flex-1 basis-56">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{routerName(r)}</span>
-                {r.id === state.active ? <Badge variant="secondary">{t('routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
+                {r.id === state.active ? <Badge variant="secondary">{t(r.family === 'any' ? 'routers.using' : 'routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
               </p>
               <p className="text-sm text-muted-foreground">
                 <span className="ltr">{r.name ? `${r.model} · ${r.host}` : r.host}</span> · {t(r.family === 'any' ? 'routers.watch' : r.refused ? 'routers.refused' : r.saved ? 'routers.saved' : 'routers.unsaved')} · {ago(r.last_used)}

@@ -4,7 +4,7 @@ import { Failure, Legend, Loading, Page, Section } from '@/components/bits'
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { ViewProps } from '@/components/shell'
-import { useGet, type Usage, type UsageByDevice } from '@/lib/api'
+import { macLabel, useGet, type Usage, type UsageByDevice } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { LiveSpeed } from './home.tsx'
 
@@ -34,7 +34,7 @@ export function UsagePage({ snapshot }: ViewProps) {
 
   return (
     <Page
-      title={t('nav.usage')} intro={t('use.line')}
+      title={t('nav.usage')} intro={snapshot?.router.family === 'any' ? undefined : t('use.line')}
       actions={<ToggleGroup type="single" variant="outline" value={String(days)} onValueChange={(v) => v && setDays(Number(v))}>{RANGES.map((n) => <ToggleGroupItem key={n} value={String(n)}>{t('use.range', { n })}</ToggleGroupItem>)}</ToggleGroup>}
     >
       <LiveSpeed snapshot={snapshot} />
@@ -59,7 +59,7 @@ export function UsagePage({ snapshot }: ViewProps) {
           <ul className="divide-y border-y">
             {[...devices.data].sort((a, b) => value(b) - value(a)).map((d) => (
               <li key={d.mac} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-2.5 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_6rem]">
-                <span className="truncate font-medium" title={d.name || d.mac}>{d.name || <span className="ltr">{d.mac}</span>}</span>
+                <span className="truncate font-medium" title={d.name || macLabel(d.mac)}>{d.name || <span className="ltr">{macLabel(d.mac)}</span>}</span>
                 <span className="col-span-2 row-start-2 h-2.5 bg-secondary sm:col-span-1 sm:row-start-auto"><span className="block h-full bg-brass" style={{ width: `${(value(d) / max) * 100}%` }} /></span>
                 <span className="col-start-2 row-start-1 text-end sm:col-start-auto sm:row-start-auto">{counted ? bytes(value(d)) : unit(d.online_sec / 3600, 'hour', d.online_sec < 36_000 ? 1 : 0)}</span>
               </li>
