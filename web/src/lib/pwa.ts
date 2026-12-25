@@ -20,7 +20,8 @@ export function startPwa() {
   // Chrome offers this once, early, and only once.
   addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); set({ prompt: e as InstallEvent }) })
   addEventListener('appinstalled', () => set({ prompt: null }))
-  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return set({ worker: 'failed' })
+  // The demo has no router behind it, so a phone must not install it as if it were the app.
+  if (DEMO || !import.meta.env.PROD || !('serviceWorker' in navigator)) return set({ worker: 'failed' })
   const had = !!navigator.serviceWorker.controller
   navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // Usually this page already is the new build. Only one that stayed open is behind.

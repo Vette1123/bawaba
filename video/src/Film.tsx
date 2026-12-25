@@ -15,7 +15,7 @@ function Opening() {
     <AbsoluteFill>
       <div style={{ position: 'absolute', insetInline: 0, top: 128, textAlign: 'center' }}>
         <Rise at={30} out={170}><div style={{ fontSize: 148, fontWeight: 600, lineHeight: 1.15, letterSpacing: '-0.025em' }}>Bawaba <span dir="rtl" style={{ color: C.brass, letterSpacing: 0 }}>بوابة</span></div></Rise>
-        <Rise at={44} out={170}><div style={{ fontSize: 40, color: C.soft, marginTop: 8 }}>A doorman for your WE router</div></Rise>
+        <Rise at={44} out={170}><div style={{ fontSize: 40, color: C.soft, marginTop: 8 }}>A doorman for your home router</div></Rise>
       </div>
       <div style={{ position: 'absolute', insetInline: 0, top: 74, textAlign: 'center' }}><Head at={236} size={62}>See the last 24 hours of your line</Head></div>
       <AbsoluteFill style={{ transform: `scale(${1 + drift})`, transformOrigin: '50% 40%' }}>
@@ -171,7 +171,7 @@ function OnYourPhone() {
   const note = ramp(f, 104, 34)
   return (
     <AbsoluteFill>
-      <Head at={12} style={{ position: 'absolute', left: 150, top: 330, width: 590 }} sub="Pair with a QR code, then install it like an app. New device at the door? Your phone tells you.">The whole router, in your hand</Head>
+      <Head at={12} style={{ position: 'absolute', left: 150, top: 330, width: 590 }} sub="An Android app of its own. New device at the door? It tells you.">The whole router, in your hand</Head>
       <Phone src="phone-device.png" x={1440} at={34} tilt={5} />
       <Phone src="phone-devices.png" x={820} at={26} tilt={-5} />
       <Phone src="phone-home.png" x={1130} at={16}>
@@ -197,7 +197,10 @@ function Arabic() {
   )
 }
 
-export function End({ still }: { still?: boolean }) {
+type Lang = 'en' | 'ar'
+const SOCIAL_LINE: Record<Lang, string> = { en: 'Control your home router from your phone', ar: 'اتحكم في راوتر البيت من موبايلك' }
+
+export function End({ still, lang = 'en' }: { still?: boolean; lang?: Lang }) {
   const now = useCurrentFrame()
   const f = still ? 200 : now
   return (
@@ -206,8 +209,8 @@ export function End({ still }: { still?: boolean }) {
       <div style={{ position: 'absolute', insetInline: 0, top: 150, display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
         <Mark size={150} draw={ramp(f, 14, 60, MOVE)} />
         <Rise at={still ? -60 : 40}><div style={{ fontSize: 128, fontWeight: 600, letterSpacing: '-0.025em', marginTop: 18, lineHeight: 1.2 }}>Bawaba <span dir="rtl" style={{ color: C.brass, letterSpacing: 0 }}>بوابة</span></div></Rise>
-        <Rise at={still ? -60 : 52}><div style={{ fontSize: 38, color: C.soft, marginTop: 6 }}>{still ? 'Take control of your WE router' : 'Free and open source. Runs on your Mac.'}</div></Rise>
-        <Rise at={still ? -60 : 64}><div style={{ fontSize: 36, marginTop: 34, fontWeight: 520 }}>github.com/Vette1123/bawaba</div></Rise>
+        <Rise at={still ? -60 : 52}><div dir={still && lang === 'ar' ? 'rtl' : 'ltr'} style={{ fontSize: 38, color: C.soft, marginTop: 6 }}>{still ? SOCIAL_LINE[lang] : 'Free and open source. For Android and your Mac.'}</div></Rise>
+        <Rise at={still ? -60 : 64}><div style={{ fontSize: 36, marginTop: 34, fontWeight: 520 }}>bawaba.mohamedgado.com</div></Rise>
       </div>
     </AbsoluteFill>
   )
@@ -242,11 +245,11 @@ export function Film() {
   )
 }
 
-/** GitHub's social preview: 1280 x 640. */
-export function Social() {
+/** The social preview, 1280 x 640, one per page language. */
+export function Social({ lang }: { lang?: Lang }) {
   return (
     <AbsoluteFill style={{ fontFamily: FONT, color: C.text }}>
-      <div style={{ position: 'absolute', width: 1920, height: 1080, transform: 'scale(0.6667) translateY(-60px)', transformOrigin: '0 0' }}><Wall /><End still /></div>
+      <div style={{ position: 'absolute', width: 1920, height: 1080, transform: 'scale(0.6667) translateY(-60px)', transformOrigin: '0 0' }}><Wall /><End still lang={lang} /></div>
     </AbsoluteFill>
   )
 }

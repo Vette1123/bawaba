@@ -14,7 +14,7 @@ export type { Signal, Neighbor, Verdict, PingStats } from '../../../server/tools
 export type { Ddns, Dmz, LineStats, MobileInfo, OffHours, Sms, WifiNetwork, LanSettings, PortForward, Toggle } from '../../../server/drivers/types.ts'
 export type { Schedule } from '../../../server/access.ts'
 
-export const DEMO = import.meta.env.VITE_DEMO === '1' || new URLSearchParams(location.search).has('demo')
+export const DEMO = import.meta.env.MODE === 'demo' || new URLSearchParams(location.search).has('demo')
 /** Inside the Android app, where the engine sits in the same phone and `phone.ts` asks it. */
 export const APP = import.meta.env.VITE_APP === '1'
 

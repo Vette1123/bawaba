@@ -121,7 +121,7 @@ function RouterLine({ state, snapshot }: { state: AppState; snapshot: Snapshot |
 }
 
 export function Shell({ state, snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
-  const { t, ago } = useI18n()
+  const { t, ago, lang } = useI18n()
   const online = useLive('online')
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
@@ -143,7 +143,7 @@ export function Shell({ state, snapshot, route, children }: ViewProps & { route:
         )}
         {DEMO && !APP && !BARE && (
           <p className="flex flex-wrap items-center justify-center gap-x-4 border-b bg-brass-soft px-4 py-2 text-center text-sm">
-            {t('app.demo')} <a className="font-medium underline" href="https://github.com/Vette1123/bawaba">{t('app.get')}</a>
+            {t('app.demo')} <a className="font-medium underline" href={lang === 'ar' ? '/ar/' : '/'}>{t('app.get')}</a>
           </p>
         )}
         {online === false && <p role="alert" className="bg-destructive/12 px-4 py-2 text-center text-sm">{t(AWAY ? 'app.unreachable' : 'app.offline')}</p>}

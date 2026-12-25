@@ -1,10 +1,12 @@
 # Bawaba (بوابة): a control panel for home routers in Egypt
 
-[Live demo](https://bawaba.mohamedgado.com/) · [اقرأها بالعربي](README.ar.md) · [Supported routers](#supported-routers) · [Install](#install)
+[Website](https://bawaba.mohamedgado.com/) · [Live demo](https://bawaba.mohamedgado.com/demo/) · [اقرأها بالعربي](README.ar.md) · [Supported routers](#supported-routers) · [Install](#install)
 
 [![Bawaba film: the last 24 hours of a line, a DNS race, blocking devices, the assistant, Claude and the phone app](docs/film.webp)](https://bawaba.mohamedgado.com/film.mp4)
 
-Bawaba runs on your Mac and manages your home router, whether the line is WE, Vodafone, Orange or e&, on a phone line, fiber or a SIM card. You see who is online, block or slow down a device, find the DNS that answers fastest from your home, and fix slow Wi-Fi. It works in English and Arabic, installs on your phone, and lets Claude look at the network with you.
+Control your home router from your Android phone or your Mac. See who is online, block or slow down a device, find the DNS that answers fastest from your home, and fix slow Wi-Fi.
+
+It works with WE, Vodafone, Orange and e&, on a phone line, fiber or a SIM card, in English and Arabic. On the Mac it also lets Claude look at the network with you.
 
 The demo and the film use made-up devices. Click anything in the demo, it isn't connected to a router.
 
@@ -34,9 +36,9 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 
 ### Any router
 
-- Save each router with its own name and password: home, work, your parents' place. Bawaba signs in to whichever one your Mac is on, and never sends a password to a different router.
-- See a saved login again with Touch ID, copy it, and open the router's own admin page.
-- No password, or a model Bawaba can't sign in to? It still lists the devices, watches the line, runs the DNS and speed tests, and can change the DNS of your Mac alone.
+- Save each router with its own name and password: home, work, your parents' place. Bawaba signs in to whichever one you are connected to, and never sends a password to a different router.
+- See a saved login again with your fingerprint, copy it, and open the router's own admin page.
+- No password, or a model Bawaba can't sign in to? It still lists the devices, watches the line, and runs the DNS and speed tests. On a Mac it can also change the DNS of that Mac alone.
 
 ### Routers with a SIM card
 
@@ -48,9 +50,50 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 
 - 24 hours of line quality, 60 days of usage and events, and outages with their times.
 - Wi-Fi names, passwords, channels and hours when it turns off, port forwards, DMZ, dynamic DNS, firewall and attack protection, router restart, and the router's original page inside the app.
-- Touch ID lock, opening by itself when you sign in to the Mac, light and dark themes, a floating mini window, and a guide.
+- Fingerprint lock, light and dark themes, and a guide. On the Mac, also a floating mini window and opening by itself when you sign in.
 
-![The devices page](docs/devices.webp)
+![The devices page: who is online, a group for the kids, and a new device waiting for approval](docs/devices.webp)
+
+## Install
+
+### On an Android phone
+
+1. On the phone, tap **[Download for Android](https://github.com/Vette1123/bawaba/releases/latest/download/bawaba.apk)**.
+2. Open the file. The first time, Android asks whether your browser may install apps: tap **Settings**, turn it on, go back and tap **Install**.
+3. On your home Wi-Fi, open Bawaba and type the password printed on the router's sticker.
+
+It needs Android 8 or newer. There is no account to make and no computer involved. If a Samsung phone says Auto Blocker stopped the install, turn Auto Blocker off in Settings, under Security and privacy, install Bawaba, and turn it on again. When a new version is out, the app tells you.
+
+Pauses, schedules and alerts keep working with the app closed, while the phone is at home on the Wi-Fi. If you force stop Bawaba in Android's settings, they wait until you open it.
+
+![Bawaba on a phone: the overview, devices in Arabic, and the controls for one device](docs/phones.webp)
+
+### On a Mac
+
+You need [Node.js 24](https://nodejs.org) or newer.
+
+```sh
+git clone https://github.com/Vette1123/bawaba.git
+cd bawaba
+corepack enable
+pnpm install
+pnpm build
+pnpm start
+```
+
+Open http://localhost:4455 and sign in with the user name and password printed on the router. No password at hand? Choose "Go on without the password". The password is saved in the macOS Keychain, and from then on Bawaba signs in by itself to whichever saved router your Mac is on.
+
+These routers lock you out after a few wrong passwords, so Bawaba never retries one that was refused. They also let in one person at a time: sign out of the router's own page first.
+
+## On an iPhone, through your Mac
+
+Any phone can use the Bawaba on your Mac, an iPhone included. There is no iPhone app yet.
+
+1. In Bawaba settings on the Mac, turn on "Let my phone connect".
+2. Scan the code with the phone's camera. The phone warns about the certificate once, because your Mac made it.
+3. On iPhone choose Share, then Add to Home Screen. On Android choose Install.
+
+Only phones you pair can get in, and only from your home network. To use it away from home, put [Tailscale](https://tailscale.com) on both; the settings page shows the one command to run. Your Mac has to be awake.
 
 ## Supported routers
 
@@ -73,33 +116,6 @@ The app shows status for all of them, restarts all but the last row, and hides w
 (1) These routers block by time of day, so a blocked device gets one minute online at 04:00.
 
 Signing in and reading everything is confirmed on a real DN8245V-56. Changes, and every other model, have only passed tests against stand-in routers built from published pages and open-source clients. The least certain are Fiberhome, Tenda, D-Link, and changes on the TP-Link DSL models. If yours works, or doesn't, please [open an issue](https://github.com/Vette1123/bawaba/issues) with the model name.
-
-## Install
-
-You need a Mac and [Node.js 24](https://nodejs.org) or newer.
-
-```sh
-git clone https://github.com/Vette1123/bawaba.git
-cd bawaba
-corepack enable
-pnpm install
-pnpm build
-pnpm start
-```
-
-Open http://localhost:4455 and sign in with the user name and password printed on the router. No password at hand? Choose "Go on without the password". The password is saved in the macOS Keychain, and from then on Bawaba signs in by itself to whichever saved router your Mac is on.
-
-These routers lock you out after a few wrong passwords, so Bawaba never retries one that was refused. They also let in one person at a time: sign out of the router's own page first.
-
-## On your phone
-
-![Bawaba on a phone: the overview, devices in Arabic, and the controls for one device](docs/phones.webp)
-
-1. In Bawaba settings on the Mac, turn on "Let my phone connect".
-2. Scan the code with the phone's camera. The phone warns about the certificate once, because your Mac made it.
-3. On iPhone choose Share, then Add to Home Screen. On Android choose Install.
-
-Only phones you pair can get in, and only from your home network. To use it away from home, put [Tailscale](https://tailscale.com) on both; the settings page shows the one command to run. Your Mac has to be awake.
 
 ## Claude and other AI apps
 
@@ -127,15 +143,37 @@ node server/cli.ts report
 
 ## Privacy and safety
 
-- Everything stays on your Mac, in a local database and the Keychain. There is no account, server or tracking.
-- It goes online for line checks (pings, DNS lookups, and the speed test, up to 75 MB) and for phone alerts, which travel encrypted through Apple's or Google's push service.
-- The app answers only to your Mac and to phones you paired.
+- Everything stays on your phone or your Mac, in a local database. Passwords are encrypted, in Android's keystore or the macOS Keychain. There is no account, server or tracking ([privacy policy](https://bawaba.mohamedgado.com/privacy/)).
+- It goes online for line checks (pings, DNS lookups, and the speed test, up to 75 MB) and, once a day in the Android app, to see whether a new version is out. Alerts in the Android app are made on the phone. Alerts from the Mac to a phone travel encrypted through Apple's or Google's push service.
+- On the Mac, Bawaba answers only to that Mac and to phones you paired.
 - To name your provider in its advice, it asks a public directory ([Team Cymru](https://www.team-cymru.com/ip-asn-mapping)) which company owns the first three parts of your public address. The last part, which points at your home, is never sent.
 - It remembers the router's certificate and stops if a different one shows up.
-- It never cuts off the Mac it runs on.
+- It never cuts off the phone or Mac it runs on.
 - Signing in, checkups and live readings only read. Bawaba writes to the router when you press something, or if you let the assistant fix things by itself. A test signs in to a stand-in router, leaves the app running, and fails on a single write.
 - On the DN8245V and its siblings, Bawaba reads the router's own filter before it blocks or limits a device, and refuses when the change would cut off or slow anyone else.
-- Pauses, daily limits, schedules and approval of new devices need Bawaba to be running and the Mac awake. Quitting ends any pause that is still running; a schedule already in force stays until you open Bawaba again.
+- Pauses, daily limits, schedules and approval of new devices need Bawaba to be running: on Android, the phone at home on the Wi-Fi; on a Mac, the Mac awake. Quitting on the Mac ends any pause that is still running; a schedule already in force stays until you open Bawaba again.
+
+## Common questions
+
+### How do I block someone on my router?
+
+Open Devices, tap the device, and choose to block it, pause it for a while, or cap its speed. You can also hold every new device until you approve it.
+
+### Where is the router password?
+
+On the sticker under the router, unless someone changed it. Without it, choose "Go on without the password": Bawaba still lists the devices, watches the line, and runs the DNS and speed tests.
+
+### Can the website control my router without installing anything?
+
+No. Browsers don't let a website read your router's pages, so that part needs the app. The demo on the website uses made-up devices.
+
+### Does it work away from home?
+
+The Android app works while the phone is on the router's Wi-Fi. From outside, use the Bawaba on your Mac with Tailscale.
+
+### Why does Android warn me about the file?
+
+Because it comes from this website and not from Google Play. Every version is on [GitHub](https://github.com/Vette1123/bawaba/releases).
 
 ## Development
 
@@ -143,7 +181,10 @@ node server/cli.ts report
 pnpm dev         # server and web app with reload
 pnpm test
 pnpm typecheck
+pnpm fake:router # a stand-in router on your own network, to try changes on
 ```
+
+The Android app shows these same screens and runs this same router code. Its Android part isn't in this repository.
 
 Add `?demo` to the address for made-up data, `?demo=sim` for a 4G router, `?demo=watch` for a router without its password, or `?demo=worst` for the ugliest data a home could have. Each router family is one file in `server/drivers`, and the app shows whatever methods that file has. The film is a [Remotion](https://www.remotion.dev) project in `video/`.
 
@@ -153,4 +194,4 @@ Some request formats for the Huawei HG family come from [we-ip-changer](https://
 
 Bawaba is an independent project. It is not made or endorsed by WE, Vodafone, Orange, e&, Huawei, ZTE, Fiberhome, TP-Link, Tenda or D-Link.
 
-[MIT](LICENSE) © 2026 [Mohamed Gado](https://www.mohamedgado.com)
+The code in this repository is under the [MIT license](LICENSE). © 2026 [Mohamed Gado](https://www.mohamedgado.com)
