@@ -12,7 +12,12 @@
       "ES2024",
       "DOM",
       "DOM.Iterable"
-    ]
+    ],
+    "types": [
+      "../node_modules/vite/client",
+      "../node_modules/@types/node"
+    ],
+    "noUncheckedIndexedAccess": true
   },
   "include": [
     "src",

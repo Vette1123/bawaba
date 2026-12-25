@@ -2,7 +2,7 @@
 
 Local web app that runs on the owner's Mac and manages the home router supplied by WE (Telecom Egypt).
 
-- **Platform:** web (desktop first, works down to phone width), served at localhost
+- **Platform:** web, served by the owner's Mac, installable on a phone
 - **Languages:** English and Arabic (full RTL)
 
 ## Users
@@ -17,12 +17,10 @@ One technically comfortable owner of a home line in Egypt, usually in the evenin
 Every recommendation is a measurement taken from this home, on this line, and every automatic change is verified and reversible.
 
 ## Commitments
-- Luxury finish asked for by the owner. Restraint in use: this is a tool.
+- A luxury finish with restraint in use: this is a tool.
 - Numbers are measured or absent. Never estimated without saying so.
 - Never cuts off the Mac it runs on. Never repeats a refused password.
 - Secrets stay in the macOS Keychain; nothing leaves the house except the tests the owner runs.
 
 ## Voice
-Plain, calm, specific. Says what happened and what to do. Arabic is Egyptian-friendly standard Arabic, not translated English.
-
-_Assumptions inferred from the owner's messages, not from an interview._
+Plain, calm, specific. Says what happened and what to do. Arabic is Egyptian, not translated English.

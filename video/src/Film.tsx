@@ -24,7 +24,7 @@ function Opening() {
         </Window>
         <Gate {...g} rise={(i) => ramp(f, 6 + Math.abs(i - 23.5) * 1.5, 62)} focus={focus} />
         {focus !== undefined && bubble > 0 && (
-          <div style={{ position: 'absolute', left: g.x + ((29 + 0.5) / 48) * g.w - 190, top: g.base - g.h - 92, width: 380, padding: '16px 0', borderRadius: 10, background: C.text, color: C.ink, textAlign: 'center', fontSize: 27, fontWeight: 520, opacity: bubble, transform: `translateY(${(1 - bubble) * 14}px)` }}>21:30, outage, 14 minutes</div>
+          <div style={{ position: 'absolute', left: g.x + ((29 + 0.5) / 48) * g.w - 190, top: g.base - g.h - 92, width: 380, padding: '16px 0', borderRadius: 10, background: C.text, color: C.ink, textAlign: 'center', fontSize: 27, fontWeight: 520, opacity: bubble, transform: `translateY(${(1 - bubble) * 14}px)` }}>22:30, outage, 14 minutes</div>
         )}
       </AbsoluteFill>
     </AbsoluteFill>
