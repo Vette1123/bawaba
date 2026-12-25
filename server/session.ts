@@ -123,13 +123,14 @@ class Session {
    * home, and it must not be handed this one's password. `watch` is without a sign-in, so any router will do.
    */
   async locate(host: string, watch: boolean, id?: string) {
-    const found = await identify(host).catch((e: RouterError) => {
+    const want = id ? routerRow(id) : undefined
+    // Nothing is sent to a router that is only watched, so its model does not have to be found out again.
+    const found = watch && want?.family === 'any' ? { family: 'any', model: want.model, secure: false } : await identify(host).catch((e: RouterError) => {
       if (!watch || e.code !== 'unreachable') throw e
       return { family: 'any', model: 'Router', secure: false } // no web page, but still the way to the internet
     })
     if (watch) found.family = 'any'
     const hardware = await this.hardware(host), mac = hardware?.slice(4) ?? null
-    const want = id ? routerRow(id) : undefined
     if (want && ((want.mac && mac && want.mac !== mac) || want.family !== found.family)) {
       if (found.family === 'any' && want.mac === mac) throw new RouterError('unreachable', 'The router is still starting.')
       throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: want.id, name: want.name ?? want.model })
@@ -175,6 +176,9 @@ class Session {
     this.signedOut = false
     logEvent(id, !creds ? 'watching' : 'connected', { model: found.model })
     forgetProvider()
+    // The first reading can take seconds. Until then the screens show the last one, with its time. Nothing here acts on it.
+    const last = setting.get<Snapshot | null>(`last:${id}`, null)
+    if (last && Date.now() - last.at < 86_400_000) emit('snapshot', { ...last, capabilities: this.capabilities, router: { ...last.router, name: this.router.name } })
     await this.poll()
     if (creds && remember) await saveLogin(id, creds)
     // A new password that is not saved says nothing about the refused one that is.
@@ -210,7 +214,7 @@ class Session {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
     for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
-    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
+    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'last']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }
 
@@ -262,6 +266,7 @@ class Session {
     if (this.router?.id !== router.id) return
     this.snapshot = snap
     if (!snap.error) this.readAt = began
+    if (!snap.error && slow) setting.set(`last:${router.id}`, snap)
     emit('snapshot', snap)
   }
 

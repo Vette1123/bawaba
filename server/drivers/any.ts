@@ -1,6 +1,6 @@
 import { arpText, knock, ownNetworks, pingText, Resolver } from '../os.ts'
 import type { Family } from './registry.ts'
-import type { Reply, RouterHttp } from './http.ts'
+import { RouterHttp, type Reply } from './http.ts'
 import { normMac, RouterError, type Device, type Driver, type RouterInfo, type WanStatus } from './types.ts'
 
 /**
@@ -51,8 +51,8 @@ export class AnyRouter implements Driver {
   async logout() {}
 
   async info(): Promise<RouterInfo> {
-    const page = await this.http.request('/', { timeoutMs: 6000 }).catch(() => null)
-    return { vendor: '', model: guessModel(page) }
+    const ask = async (http: RouterHttp) => guessModel(await http.request('/', { timeoutMs: 6000 }).catch(() => null))
+    return { vendor: '', model: (await ask(this.http)) || (await ask(new RouterHttp(this.http.host, { secure: !this.http.secure }))) }
   }
 
   #own() {

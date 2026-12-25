@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { Failure, Loading } from './components/bits.tsx'
 import { Safe } from './components/safe.tsx'
 import { Shell } from './components/shell.tsx'
-import { APK, APP, DEMO, me, useGet, useLive, useStream, type AppState } from './lib/api.ts'
+import { APK, APP, DEMO, me, useGet, useLive, useStream, refresh, type AppState } from './lib/api.ts'
 import { useI18n } from './lib/i18n.tsx'
 import { usePwa } from './lib/pwa.ts'
 import { useRoute } from './lib/route.ts'
@@ -45,6 +45,9 @@ export function App() {
   useStream(inside)
   useEffect(() => { if (inside) { const id = setTimeout(() => { void tools(); void usage() }, 1_500); return () => clearTimeout(id) } }, [inside])
   const snap = useLive('snapshot')
+  // A reading means Bawaba is in, so the first page does not wait for its next look.
+  const early = !!snap && !!s && !s.active
+  useEffect(() => { if (early) void refresh('/state') }, [early])
 
   useEffect(() => {
     // The public demo keeps the page's own title, which is what search engines show.

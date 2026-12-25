@@ -328,6 +328,19 @@ test('two homes with the same model at the same address stay two routers', async
   assert.deepEqual(w.tried, ['home'])
 })
 
+test('while Bawaba finds out which router this is, the first screen can already say it is signing in', async () => {
+  const { w, auto } = wander()
+  w.saved = [{ id: 'home', host: '192.168.1.1', mac: 'home' }]; w.mac = 'home'
+  const first = auto.tick()
+  assert.equal(auto.looking(), true)
+  await first
+  assert.equal(auto.looking(), false)
+  w.cur = null; w.out = true
+  const second = auto.tick()
+  assert.equal(auto.looking(), false, 'whoever signed out sees the list')
+  await second
+})
+
 test('a router keeps the name its owner gave it, and an empty name brings the model back', async (t) => {
   db.prepare("INSERT INTO routers (id, host, family, model, last_used) VALUES ('r', '127.0.0.1', 'huawei-ont', 'DN8245V-56', 0)").run()
   t.after(() => db.exec("DELETE FROM routers WHERE id = 'r'"))

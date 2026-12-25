@@ -32,15 +32,17 @@ let speeding: Promise<SpeedResult> | null = null
 
 /** The saved routers as the app shows them: which one this Mac is on, and which have a password waiting. */
 async function routers(gateway: string | null) {
-  const mac = (gateway && (await hardwarePin(gateway))?.slice(4)) || null
-  return Promise.all(savedRouters().map(async ({ pin: _pin, mac: own, ...r }) => ({ ...r, here: r.host === gateway && (!own || own === mac), saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id) })))
+  // A phone can need over a second to recognise the router. The first screen does not wait: until then the address decides.
+  const pin = gateway && (await Promise.race([hardwarePin(gateway), new Promise<undefined>((r) => { setTimeout(r, 60) })]))
+  const mac = pin === undefined ? pin : pin?.slice(4) || null
+  return Promise.all(savedRouters().map(async ({ pin: _pin, mac: own, ...r }) => ({ ...r, here: r.host === gateway && (!own || mac === undefined || own === mac), saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id) })))
 }
 
 export const api: Record<string, Handler> = {
-  'GET /state': async (_, who) => { const gateway = await gatewayIp(); return {
+  'GET /state': async (_, who) => { const gateway = await gatewayIp(), saved = await routers(gateway), near = saved.find((r) => r.here && r.saved && !r.refused); return {
     locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
     ...(!who.phone && appLock.locked ? {} : {
-      routers: await routers(gateway), active: session.router?.id ?? null, auto: auto.status(), gateway,
+      routers: saved, active: session.router?.id ?? null, auto: auto.status() ?? (near && auto.looking() ? { id: near.id, trying: true } : null), gateway,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
       settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), watch: setting.get('watch', true), isp: provider(), root: appRoot },
     }),

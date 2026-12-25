@@ -21,8 +21,8 @@ export function useSwitch() {
   return useAct(async (r: Saved) => { await post('/connect-saved', { id: r.id }); await refresh('/') }, (r) => (r.family === 'any' ? t('e.watching') : t('routers.now', { name: routerName(r) })))
 }
 
-/** The router in use, and one tap to any other. */
-export function RouterSwitcher({ state, children }: { state: AppState; children: ReactNode }) {
+/** The router in use, and one tap to any other. `onGo` closes the sheet it was opened from. */
+export function RouterSwitcher({ state, onGo, children }: { state: AppState; onGo?: () => void; children: ReactNode }) {
   const { t } = useI18n()
   const move = useSwitch()
   return (
@@ -34,7 +34,7 @@ export function RouterSwitcher({ state, children }: { state: AppState; children:
       <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
         <DropdownMenuLabel>{t('routers.title')}</DropdownMenuLabel>
         {state.routers.map((r) => (
-          <DropdownMenuItem key={r.id} className="min-h-11 gap-3" onSelect={() => { if (r.id !== state.active) move.mutate(r) }}>
+          <DropdownMenuItem key={r.id} className="min-h-11 gap-3" onSelect={() => { if (r.id !== state.active) move.mutate(r, { onSuccess: onGo }) }}>
             <Check className={r.id === state.active ? '' : 'invisible'} aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="block truncate rtl:text-right" dir="auto">{routerName(r)}{r.id === state.active && <span className="sr-only"> ({t(r.family === 'any' ? 'routers.using' : 'routers.active')})</span>}</span>
@@ -43,8 +43,8 @@ export function RouterSwitcher({ state, children }: { state: AppState; children:
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => go('connect')}><Plus aria-hidden />{t('routers.add')}</DropdownMenuItem>
-        <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => go('settings')}><Pencil aria-hidden />{t('routers.manage')}</DropdownMenuItem>
+        <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { go('connect'); onGo?.() }}><Plus aria-hidden />{t('routers.add')}</DropdownMenuItem>
+        <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { go('settings'); onGo?.() }}><Pencil aria-hidden />{t('routers.manage')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

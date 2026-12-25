@@ -89,7 +89,7 @@ function Tabs({ state, route, snapshot }: ViewProps & { route: Page }) {
         <SheetContent side="bottom" className="gap-0 rounded-t-xl border-door-line bg-door p-0 pb-[env(safe-area-inset-bottom)] text-door-foreground [--ring:var(--door-brass)] data-[side=bottom]:max-h-[88dvh]" aria-describedby={undefined}>
           <SheetTitle className="px-6 pt-5 text-door-foreground">{t('nav.more')}</SheetTitle>
           <Nav route={route} snapshot={snapshot} onGo={() => setOpen(false)} />
-          <RouterLine state={state} snapshot={snapshot} />
+          <RouterLine state={state} snapshot={snapshot} onGo={() => setOpen(false)} />
         </SheetContent>
       </Sheet>
     </nav>
@@ -106,14 +106,14 @@ const Brand = () => {
   )
 }
 
-function RouterLine({ state, snapshot }: { state: AppState; snapshot: Snapshot | null }) {
+function RouterLine({ state, snapshot, onGo }: { state: AppState; snapshot: Snapshot | null; onGo?: () => void }) {
   const { t, ago } = useI18n()
   const [, tick] = useState(0)
   useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 15_000); return () => clearInterval(id) }, [])
   if (!snapshot) return null
   return (
     <div className="border-t border-door-line px-6 py-3 text-sm">
-      <RouterSwitcher state={state}>
+      <RouterSwitcher state={state} onGo={onGo}>
         <span dir="auto" className="block truncate font-medium rtl:text-right" title={snapshot.router.name ?? snapshot.router.model}>{snapshot.router.name ?? snapshot.router.model}</span>
         <span className={cn('block', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(contact(snapshot.error)) : t('app.updated', { time: ago(snapshot.at) })}</span>
       </RouterSwitcher>
