@@ -10,7 +10,8 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 
 ## What you can do
 
-Devices
+### Devices
+
 - Block or allow a device with one tap, or cut everyone off except yourself.
 - Pause it for 15 minutes to 4 hours. It comes back by itself.
 - Set minutes per day, or hours when it is always offline.
@@ -18,18 +19,21 @@ Devices
 - Kick it off for a minute, rename it, and group the kids' devices under one switch.
 - Hold new devices until you approve them, with an alert on your phone.
 
-Speed and DNS
+### Speed and DNS
+
 - Race 15 DNS servers from your own line, including WE, Cloudflare, Google, Quad9 and AdGuard, and some that block ads or adult sites.
 - Run a speed test that also shows how much the line slows down when it is busy.
 - Get a plain answer to "is it the Wi-Fi or the line?"
 - Walk around the house with the coverage meter, and see how crowded your Wi-Fi channel is.
 
-The assistant
+### The assistant
+
 - Checks the line, DNS, Wi-Fi and security, then lists what to fix and why.
 - Applies a fix, measures again, and undoes the change if things got worse.
 - Can do this every day on its own. This is off until you turn it on.
 
-Everything else
+### Everything else
+
 - 24 hours of line quality, 60 days of usage and events, and outages with their times.
 - Wi-Fi names, passwords and channels, port forwards, router restart, and the router's original page inside the app.
 - Touch ID lock, light and dark themes, a floating mini window, and a guide.
