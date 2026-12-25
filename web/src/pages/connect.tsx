@@ -20,6 +20,12 @@ import { QuietHours } from './assistant.tsx'
 import { DnsWants } from './dns.tsx'
 
 /** The doorway every outside screen stands in: a stepped portal on the malachite wall. */
+/** Every screen with made-up answers, for a phone with no router or no password at hand. The website has its own demo. */
+function TryDemo() {
+  const { t } = useI18n()
+  return APP && !DEMO ? <Button asChild variant="link" className="mt-3 h-11 w-full underline"><a href="?demo#/home">{t('app.demo.try')}</a></Button> : null
+}
+
 function Portal({ children }: { children: ReactNode }) {
   const { lang, setLang } = useI18n()
   return (
@@ -236,6 +242,7 @@ export function Connect({ state }: { state: AppState }) {
                 <a className="font-medium underline underline-offset-4" target="_blank" rel="noreferrer" href={`https://github.com/Vette1123/bawaba/issues/new?title=${encodeURIComponent(`Router support: ${found.model === 'Router' ? '(model)' : found.model}`)}`}>{t('connect.ask')}</a>
               </p>
             )}
+            {!state.routers.length && <TryDemo />}
           </div>
         </section>
       )}
@@ -298,6 +305,7 @@ export function Reach({ phone }: { phone: Phone }) {
         <h1 className="text-balance">{t(`reach.${what}`)}</h1>
         <p className="max-w-[42ch] text-pretty text-muted-foreground">{t(`reach.${what}.why`)}</p>
         <Button size="lg" className="mt-5 h-11 px-6" disabled={open.isPending} onClick={() => open.mutate()}>{t(`reach.${what}.go`)}</Button>
+        <TryDemo />
       </div>
     </Portal>
   )
