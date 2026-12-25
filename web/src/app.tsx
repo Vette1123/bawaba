@@ -1,0 +1,48 @@
+import { useEffect } from 'react'
+import { Failure } from './components/bits.tsx'
+import { Shell } from './components/shell.tsx'
+import { DEMO, useGet, useLive, useStream, type AppState } from './lib/api.ts'
+import { useI18n } from './lib/i18n.tsx'
+import { useRoute } from './lib/route.ts'
+import { Assistant } from './pages/assistant.tsx'
+import { Connect, Locked, Onboarding } from './pages/connect.tsx'
+import { Devices } from './pages/devices.tsx'
+import { Dns } from './pages/dns.tsx'
+import { Guide } from './pages/guide.tsx'
+import { Home } from './pages/home.tsx'
+import { Log } from './pages/log.tsx'
+import { Mini } from './pages/mini.tsx'
+import { Router } from './pages/router.tsx'
+import { Settings } from './pages/settings.tsx'
+import { Tools } from './pages/tools.tsx'
+import { UsagePage } from './pages/usage.tsx'
+import { Wifi } from './pages/wifi.tsx'
+
+const VIEWS = { home: Home, assistant: Assistant, devices: Devices, dns: Dns, wifi: Wifi, usage: UsagePage, tools: Tools, router: Router, log: Log, settings: Settings, guide: Guide }
+
+const TITLE = document.title
+
+export function App() {
+  const { t } = useI18n()
+  const route = useRoute()
+  const state = useGet<AppState>('/state', { every: DEMO ? undefined : 20_000 })
+  const s = state.data
+  const inside = !!s && !s.locked && !!s.active
+  useStream(inside)
+  const snap = useLive('snapshot')
+
+  useEffect(() => {
+    // The public demo keeps the page's own title, which is what search engines show.
+    document.title = route === 'mini' ? t('mini.title') : inside && route !== 'home' ? `${t(`nav.${route}`)} · Bawaba` : DEMO ? TITLE : 'Bawaba'
+    scrollTo(0, 0)
+  }, [route, inside, t])
+
+  if (state.error && !s) return <main className="mx-auto max-w-xl px-6 pt-32"><Failure error={state.error} retry={() => void state.refetch()} /></main>
+  if (!s) return null
+  if (s.locked) return <Locked />
+  if (!s.active) return <Connect state={s} />
+  if (!s.settings.onboarded) return <Onboarding state={s} />
+  if (route === 'mini') return <Mini />
+  const View = VIEWS[route]
+  return <Shell state={s} snapshot={snap ?? null} route={route}><View key={route} state={s} snapshot={snap ?? null} /></Shell>
+}

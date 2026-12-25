@@ -66,7 +66,9 @@ export class RouterHttp {
       headers['Content-Type'] ??= 'application/json; charset=utf-8'
     }
     if (body !== undefined) headers['Content-Length'] = String(Buffer.byteLength(body))
-    if (this.cookies.size && !headers.Cookie) headers.Cookie = this.cookieHeader()
+    // An empty Cookie asks for a request without the session.
+    if (headers.Cookie === '') delete headers.Cookie
+    else if (this.cookies.size && headers.Cookie === undefined) headers.Cookie = this.cookieHeader()
 
     return new Promise((resolve, reject) => {
       const lib = this.secure ? https : http

@@ -1,0 +1,107 @@
+import { keepPreviousData, QueryClient, useQuery } from '@tanstack/react-query'
+import { useEffect, useSyncExternalStore } from 'react'
+import type { Snapshot } from '../../../server/session.ts'
+import { track } from './live.ts'
+
+export type * from '../../../server/session.ts'
+export type { Finding, Autopilot, DnsGoal } from '../../../server/diagnose.ts'
+export type { DnsResult, DnsPreset } from '../../../server/tools/dns.ts'
+export type { SpeedResult } from '../../../server/tools/speed.ts'
+export type { Signal, Neighbor, Verdict, PingStats } from '../../../server/tools/net.ts'
+export type { WifiNetwork, LanSettings, PortForward, Toggle } from '../../../server/drivers/types.ts'
+export type { Schedule } from '../../../server/access.ts'
+
+export const DEMO = import.meta.env.VITE_DEMO === '1' || new URLSearchParams(location.search).has('demo')
+
+export class ApiError extends Error {
+  code: string
+  detail: Record<string, unknown>
+  constructor(code: string, message: string, detail: Record<string, unknown> = {}) {
+    super(message)
+    this.code = code
+    this.detail = detail
+  }
+}
+
+async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  if (DEMO) return (await import('./demo.ts')).demoRequest(method, path, body) as Promise<T>
+  let r: Response
+  try {
+    r = await fetch(`/api${path}`, { method, headers: { 'Content-Type': 'application/json', 'x-bawaba': '1' }, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined })
+  } catch {
+    throw new ApiError('app_down', 'Bawaba is not running.')
+  }
+  const data = await r.json().catch(() => null)
+  if (!r.ok) {
+    if (data?.error?.code === 'app_locked') void queryClient.invalidateQueries({ queryKey: ['/state'] })
+    throw new ApiError(data?.error?.code ?? 'internal', data?.error?.message ?? 'Bawaba did not answer.', data?.error?.detail)
+  }
+  return data as T
+}
+export const get = <T>(path: string) => request<T>('GET', path)
+export const post = <T = unknown>(path: string, body?: unknown) => request<T>('POST', path, body)
+export const call = <T = unknown>(method: string, args?: Record<string, unknown>) => post<T>('/call', { method, args })
+
+export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 10_000, refetchOnWindowFocus: false } } })
+export const refresh = (...paths: string[]) => Promise.all(paths.map((p) => queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith(p) })))
+export const useGet = <T>(path: string, opts: { enabled?: boolean; every?: number } = {}) =>
+  useQuery<T, ApiError>({ queryKey: [path], queryFn: () => get<T>(path), enabled: opts.enabled ?? true, refetchInterval: opts.every, placeholderData: keepPreviousData })
+export const useCall = <T>(method: string, enabled = true) =>
+  useQuery<T, ApiError>({ queryKey: [`call:${method}`], queryFn: () => call<T>(method), enabled })
+
+// ---- live stream
+
+type Events = { snapshot: Snapshot | null; checkup: { step: string | null }; report: unknown; dns: unknown; speed: unknown; online: boolean }
+const state: Partial<Events> = {}
+const subs = new Set<() => void>()
+export function push<K extends keyof Events>(type: K, data: Events[K]) {
+  state[type] = data
+  if (type === 'snapshot') track(data as Snapshot | null)
+  if (type === 'report') void refresh('/assistant')
+  for (const s of subs) s()
+}
+export function useLive<K extends keyof Events>(type: K): Events[K] | undefined {
+  return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => state[type] as Events[K] | undefined)
+}
+export function useStream(on: boolean) {
+  useEffect(() => {
+    if (!on) return
+    if (DEMO) { let stop = () => {}; void import('./demo.ts').then((d) => (stop = d.demoStream(push))); return () => stop() }
+    const es = new EventSource('/api/stream')
+    for (const t of ['snapshot', 'checkup', 'report', 'dns', 'speed'] as const) es.addEventListener(t, (e) => push(t, JSON.parse((e as MessageEvent).data)))
+    es.onopen = () => push('online', true)
+    es.onerror = () => push('online', false)
+    return () => es.close()
+  }, [on])
+}
+
+// ---- shapes the server returns that have no exported type
+
+export interface AppState {
+  locked: boolean
+  active: string | null
+  gateway: string | null
+  nativeKey: string
+  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number }[]
+  supported: { id: string; models: string[] }[]
+  settings: {
+    notifications: boolean; appLock: boolean; goal: import('../../../server/diagnose.ts').DnsGoal; autopilot: import('../../../server/diagnose.ts').Autopilot
+    customDns: { name: string; ips: string[] }[]; onboarded: boolean; ai: 'off' | 'read' | 'full'; root: string
+  }
+}
+export interface Health { points: { at: number; gw: number | null; net: number | null; loss: number }[]; outages: { at: number; minutes: number }[] }
+export interface Usage { from: number; days: number; rows: { hour: number; rx: number; tx: number; online_sec: number }[] }
+export interface UsageByDevice { mac: string; name: string; rx: number; tx: number; online_sec: number }
+export interface LogEvent { id: number; at: number; kind: string; data: Record<string, string | number | boolean | null> }
+export interface AssistantState {
+  report: import('../../../server/assistant.ts').Report | null
+  history: { id: number; at: number; finding: string; by: string; data: Record<string, string | number | null>; result: string; canUndo: boolean }[]
+  autopilot: AppState['settings']['autopilot']
+  goal: AppState['settings']['goal']
+}
+export interface Scan {
+  near: { channel: number; band: string; rssi: number }[]
+  own: import('../../../server/tools/net.ts').Signal | null
+  best24: { channel: number; neighbors: number; load: number }[]
+  best5: { channel: number; neighbors: number; load: number }[]
+}

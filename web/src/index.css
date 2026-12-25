@@ -1,0 +1,165 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./shadcn.css";
+@import "@fontsource-variable/alexandria";
+
+@custom-variant dark (&:is(.dark *));
+
+/* A Cairo Deco lobby. Day: pale stone and malachite. Night: malachite with brass inlay. */
+:root {
+  --door: oklch(0.29 0.045 166);
+  --door-foreground: oklch(0.94 0.016 108);
+  --door-muted: oklch(0.78 0.03 150);
+  --door-line: oklch(0.4 0.045 166);
+  --door-active: oklch(0.36 0.05 166);
+  --door-brass: oklch(0.81 0.1 84);
+  --door-bad: oklch(0.735 0.15 28);
+  --stone: oklch(0.955 0.008 155);
+  --background: var(--stone);
+  --foreground: oklch(0.26 0.03 168);
+  --card: oklch(0.985 0.004 150);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.99 0.003 150);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.4 0.072 165);
+  --primary-foreground: oklch(0.98 0.01 110);
+  --secondary: oklch(0.915 0.014 158);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.925 0.012 158);
+  --muted-foreground: oklch(0.45 0.028 168);
+  --accent: oklch(0.905 0.018 158);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.51 0.175 28);
+  --border: oklch(0.855 0.016 160);
+  --input: oklch(0.62 0.025 160);
+  --ring: oklch(0.56 0.1 75);
+  --brass: oklch(0.55 0.098 74);
+  --brass-soft: oklch(0.55 0.098 74 / 0.14);
+  --jade: oklch(0.52 0.085 190);
+  --good: oklch(0.47 0.1 158);
+  --warn: oklch(0.52 0.12 58);
+  --bad: var(--destructive);
+  --chart-1: var(--brass);
+  --chart-2: var(--jade);
+  --chart-3: oklch(0.62 0.05 160);
+  --radius: 0.5rem;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  color-scheme: light;
+}
+.dark {
+  --door: oklch(0.18 0.024 168);
+  --door-line: oklch(0.3 0.03 168);
+  --door-active: oklch(0.265 0.032 168);
+  --stone: oklch(0.205 0.026 168);
+  --foreground: oklch(0.95 0.014 108);
+  --card: oklch(0.24 0.029 168);
+  --popover: oklch(0.275 0.031 168);
+  --primary: oklch(0.81 0.1 84);
+  --primary-foreground: oklch(0.23 0.035 80);
+  --secondary: oklch(0.31 0.032 168);
+  --muted: oklch(0.275 0.03 168);
+  --muted-foreground: oklch(0.755 0.026 150);
+  --accent: oklch(0.315 0.034 168);
+  --destructive: oklch(0.76 0.15 28);
+  --border: oklch(0.345 0.032 168);
+  --input: oklch(0.52 0.034 168);
+  --ring: oklch(0.81 0.1 84);
+  --brass: oklch(0.81 0.1 84);
+  --brass-soft: oklch(0.81 0.1 84 / 0.13);
+  --jade: oklch(0.76 0.075 186);
+  --good: oklch(0.8 0.115 158);
+  --warn: oklch(0.79 0.125 62);
+  --chart-3: oklch(0.5 0.05 165);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: "Alexandria Variable", system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-brass: var(--brass);
+  --color-brass-soft: var(--brass-soft);
+  --color-jade: var(--jade);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-door: var(--door);
+  --color-door-foreground: var(--door-foreground);
+  --color-door-muted: var(--door-muted);
+  --color-door-line: var(--door-line);
+  --color-door-active: var(--door-active);
+  --color-door-brass: var(--door-brass);
+  --color-door-bad: var(--door-bad);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: var(--radius);
+  --radius-lg: calc(var(--radius) + 2px);
+  --radius-xl: calc(var(--radius) + 4px);
+  --ease-out: var(--ease-out);
+}
+
+@layer base {
+  * { @apply border-border; scrollbar-color: var(--input) transparent; }
+  html { font-size: 15px; -webkit-font-smoothing: antialiased; }
+  body { @apply bg-background font-sans text-foreground; overflow-wrap: break-word; font-weight: 380; line-height: 1.55; font-feature-settings: "tnum"; }
+  h1 { font-weight: 560; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }
+  h2 { font-weight: 540; font-size: 1.1rem; line-height: 1.35; }
+  h3 { font-weight: 520; font-size: 0.95rem; }
+  strong { font-weight: 560; }
+  [dir="rtl"] :is(h1, h2, h3) { letter-spacing: 0; line-height: 1.5; }
+  ::selection { background: var(--brass); color: var(--stone); }
+  input, textarea { caret-color: var(--brass); }
+  a { text-underline-offset: 3px; }
+  /* Addresses and speeds stay left-to-right inside Arabic lines. */
+  [dir="rtl"] input[dir="ltr"] { text-align: right; }
+  .ltr { direction: ltr; unicode-bidi: isolate; }
+}
+
+@layer components {
+  /* Two thin brass lines, the inlay that closes a header. */
+  .inlay { height: 4px; border-block: 1px solid color-mix(in oklch, var(--brass), transparent 45%); }
+  .gate-bar { transform-origin: bottom; animation: rise 250ms var(--ease-out) backwards; }
+  @keyframes rise { from { transform: scaleY(0); } }
+  /* Pattern fills: rust hatching for an outage, dots for a slow half hour. */
+  .bg-hatch { background: repeating-linear-gradient(-45deg, currentColor 0 4px, color-mix(in oklch, currentColor, transparent 65%) 4px 7px); }
+  .bg-dots { background: radial-gradient(currentColor 1.4px, transparent 1.7px) 0 0 / 5px 5px, color-mix(in oklch, currentColor, transparent 72%); }
+  .panel { @apply rounded-lg border bg-card; }
+}
+
+@layer utilities {
+  [data-slot="button"]:active:not(:disabled) { transform: scale(0.97); }
+}
+
+/* Outside the layers, so the component library's faint default ring cannot win over it. */
+:focus-visible:not([data-slot="input-group-control"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]),
+[data-slot="input-group"]:has([data-slot="input-group-control"]:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+:is([role^="menuitem"], [role="option"]):focus-visible { outline-offset: -2px; }
+
+/* Fingers need more room than a mouse; 16px text stops iOS zooming into a field. */
+@media (pointer: coarse) {
+  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="toggle-group-item"], [data-slot="input"], [data-slot="input-group"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], nav a) { min-height: 44px; }
+  [data-slot="button"][data-size^="icon"] { min-width: 44px; }
+  input { font-size: 16px !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-delay: 0ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

@@ -74,8 +74,9 @@ const calls: { [K in (typeof OPTIONAL)[number]]?: (d: Driver, a: Args) => Promis
 export const READS = new Set(['wifi', 'lan', 'blockedSites', 'forwards', 'toggles'])
 
 
+export type By = 'user' | 'assistant' | 'ai'
 /** The single way to change the router: validated, logged, and followed by a fresh poll. */
-export async function call(method: string, args: Args = {}, by: 'user' | 'assistant' = 'user'): Promise<unknown> {
+export async function call(method: string, args: Args = {}, by: By = 'user'): Promise<unknown> {
   const run = Object.hasOwn(calls, method) ? calls[method as keyof typeof calls] : undefined
   const { driver, router } = session.need()
   if (!run || !(session.capabilities as string[]).includes(method)) throw new RouterError('unsupported', 'This router does not offer that.')

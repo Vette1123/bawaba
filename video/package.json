@@ -1,0 +1,20 @@
+{
+  "name": "bawaba-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The README film for Bawaba. Separate from the app: its own dependencies, never bundled.",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio",
+    "build": "remotion render Film out/bawaba.mp4",
+    "still": "remotion still Social out/social.png"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "@remotion/fonts": "4.0.551",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.551"
+  },
+  "devDependencies": { "@types/react": "19.2.2" }
+}

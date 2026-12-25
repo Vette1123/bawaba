@@ -1,4 +1,4 @@
-import { call } from './calls.ts'
+import { call, type By } from './calls.ts'
 import { db, setting } from './db.ts'
 import { diagnose, healthScore, mayApply, type Action, type Autopilot, type Context, type DnsGoal, type Finding } from './diagnose.ts'
 import { RouterError, type LanSettings, type WifiNetwork } from './drivers/types.ts'
@@ -118,7 +118,7 @@ async function healthy(a: Action): Promise<boolean> {
   return (await ping(router.host, 5)).lossPct < 40
 }
 
-export async function apply(key: string, by: 'user' | 'assistant') {
+export async function apply(key: string, by: By) {
   const f = report?.findings.find((x) => x.key === key)
   if (!f?.action || reportFor !== session.router?.id) throw new RouterError('invalid', 'That recommendation is out of date. Run the checkup again.')
   const { router } = session.need()

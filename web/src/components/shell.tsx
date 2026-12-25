@@ -1,0 +1,104 @@
+import { Activity, BookOpen, House, Menu, Router as RouterIcon, ScrollText, Settings2, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { cn } from 'cn'
+import { Button } from '@/components/ui/button'
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
+import { DEMO, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
+import { href, type Page } from '@/lib/route'
+import { Mark } from './mark.tsx'
+
+export interface ViewProps { state: AppState; snapshot: Snapshot | null }
+
+const NAV: [Page, LucideIcon][][] = [
+  [['home', House], ['assistant', Sparkles], ['devices', RouterIcon], ['dns', Waypoints], ['wifi', Wifi], ['usage', Activity], ['tools', Wrench]],
+  [['router', SlidersHorizontal], ['log', ScrollText], ['guide', BookOpen], ['settings', Settings2]],
+]
+
+function Nav({ route, snapshot, onGo }: { route: Page; snapshot: Snapshot | null; onGo?: () => void }) {
+  const { t } = useI18n()
+  const assistant = useGet<AssistantState>('/assistant')
+  const counts: Partial<Record<Page, number>> = {
+    assistant: assistant.data?.report?.findings.filter((f) => f.level !== 'good').length,
+    devices: snapshot?.devices.filter((d) => d.isNew && d.online).length,
+  }
+  return (
+    <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
+      {NAV.map((group, i) => (
+        <ul key={i} className={cn('flex flex-col gap-0.5', i === 1 && 'border-t border-door-line pt-5')}>
+          {group.map(([page, Icon]) => (
+            <li key={page}>
+              <a
+                href={href(page)} onClick={onGo} aria-current={route === page ? 'page' : undefined}
+                className={cn('flex h-9 items-center gap-3 rounded-md px-3 transition-colors duration-150', route === page ? 'bg-door-active font-medium text-door-foreground [&_svg]:text-door-brass' : 'text-door-muted hover:bg-door-active/60 hover:text-door-foreground')}
+              >
+                <Icon className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">{t(`nav.${page}`)}</span>
+                {!!counts[page] && <span className="min-w-5 rounded-sm bg-door-brass px-1.5 text-center text-xs font-semibold leading-5 text-door">{counts[page]}</span>}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </nav>
+  )
+}
+
+const Brand = () => {
+  const { lang } = useI18n()
+  return (
+    <a href={href('home')} className="flex items-center gap-3 rounded-sm">
+      <Mark className="size-7 text-door-brass" />
+      <span className="text-lg font-semibold">{lang === 'ar' ? 'بوابة' : 'Bawaba'}</span>
+    </a>
+  )
+}
+
+function RouterLine({ snapshot }: { snapshot: Snapshot | null }) {
+  const { t, ago } = useI18n()
+  const [, tick] = useState(0)
+  useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 15_000); return () => clearInterval(id) }, [])
+  if (!snapshot) return null
+  return (
+    <div className="border-t border-door-line px-6 py-4 text-sm">
+      <p className="truncate font-medium" title={snapshot.router.name ?? snapshot.router.model}>{snapshot.router.name ?? snapshot.router.model}</p>
+      <p className={cn(snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t('home.router_error') : t('app.updated', { time: ago(snapshot.at) })}</p>
+    </div>
+  )
+}
+
+export function Shell({ snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
+  const { t, dir } = useI18n()
+  const [open, setOpen] = useState(false)
+  const online = useLive('online')
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
+      <aside className="sticky top-0 hidden h-dvh flex-col bg-door [--ring:var(--door-brass)] text-door-foreground lg:flex">
+        <div className="px-6 pt-6 pb-4"><Brand /></div>
+        <div className="mx-6 h-1 border-y border-door-brass/45" />
+        <Nav route={route} snapshot={snapshot} />
+        <RouterLine snapshot={snapshot} />
+      </aside>
+      <header className="sticky top-0 z-20 flex h-14 items-center justify-between bg-door px-4 text-door-foreground [--ring:var(--door-brass)] lg:hidden">
+        <Brand />
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger asChild><Button variant="ghost" size="icon-lg" aria-label={t('nav.menu')} className="hover:bg-door-active hover:text-door-foreground"><Menu /></Button></SheetTrigger>
+          <SheetContent side={dir === 'rtl' ? 'left' : 'right'} className="gap-0 border-door-line bg-door p-0 text-door-foreground [--ring:var(--door-brass)]" aria-describedby={undefined}>
+            <SheetTitle className="px-6 pt-5 text-door-foreground">{t('nav.menu')}</SheetTitle>
+            <Nav route={route} snapshot={snapshot} onGo={() => setOpen(false)} />
+            <RouterLine snapshot={snapshot} />
+          </SheetContent>
+        </Sheet>
+      </header>
+      <div className="min-w-0">
+        {DEMO && (
+          <p className="flex flex-wrap items-center justify-center gap-x-4 border-b bg-brass-soft px-4 py-2 text-center text-sm">
+            {t('app.demo')} <a className="font-medium underline" href="https://github.com/Vette1123/bawaba">{t('app.get')}</a>
+          </p>
+        )}
+        {online === false && <p role="alert" className="bg-destructive/12 px-4 py-2 text-center text-sm">{t('app.offline')}</p>}
+        <main className="mx-auto max-w-6xl px-4 pt-8 pb-20 sm:px-8 lg:pt-10">{children}</main>
+      </div>
+    </div>
+  )
+}

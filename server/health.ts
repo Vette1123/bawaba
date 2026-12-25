@@ -32,11 +32,12 @@ everyPoll(async () => {
   }
 })
 
+/** node:sqlite binds every JS number as REAL, so the division needs the cast or no two samples share a bucket. */
 export function healthHistory(hours: number) {
   const since = Date.now() - hours * 3_600_000
   const bucket = Math.max(60_000, (hours * 3_600_000) / 240)
   return {
-    points: db.prepare('SELECT (at / ?) * ? AS at, avg(gw) AS gw, avg(net) AS net, avg(loss) AS loss FROM health WHERE at > ? GROUP BY at / ? ORDER BY 1').all(Math.round(bucket), Math.round(bucket), since, Math.round(bucket)),
+    points: db.prepare('SELECT CAST(at / ? AS INTEGER) * ? AS at, avg(gw) AS gw, avg(net) AS net, avg(loss) AS loss FROM health WHERE at > ? GROUP BY CAST(at / ? AS INTEGER) ORDER BY 1').all(Math.round(bucket), Math.round(bucket), since, Math.round(bucket)),
     outages: (db.prepare("SELECT at, data FROM events WHERE kind = 'internet_up' AND at > ? ORDER BY id DESC").all(since) as { at: number; data: string }[])
       .map((e) => ({ at: e.at, minutes: JSON.parse(e.data).minutes as number })),
   }

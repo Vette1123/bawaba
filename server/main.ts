@@ -10,7 +10,9 @@ import { savedRouters, session, subscribe } from './session.ts'
 
 const PORT = Number(process.env.PORT ?? 4455)
 const DIST = join(import.meta.dirname, '../dist')
-const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, ...(process.env.BAWABA_DEV ? ['localhost:5173'] : [])])
+const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, ...(process.env.BAWABA_DEV ? ['localhost:5173'] : []),
+  // Opt-in: the name this Mac has on the owner's own VPN, e.g. behind `tailscale serve 4455`.
+  ...(process.env.BAWABA_HOST ? [process.env.BAWABA_HOST] : [])])
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' }
 
 /**

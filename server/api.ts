@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+import { aiAccess, callAi, shareReport } from './ai.ts'
 import { autopilot, apply, benchmarkDns, checkup, dismiss, goal, history, lastReport, lastRun, undo } from './assistant.ts'
 import { block, cutEveryone, pause, schedules } from './access.ts'
 import { appLock } from './applock.ts'
@@ -28,7 +30,7 @@ export const api: Record<string, Handler> = {
     ...(appLock.locked ? {} : {
       routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, gateway: await gatewayIp(), nativeKey,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
-      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), goal: goal(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false) },
+      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), goal: goal(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: join(import.meta.dirname, '..') },
     }),
   }),
   'POST /unlock': () => appLock.unlock(),
@@ -74,6 +76,12 @@ export const api: Record<string, Handler> = {
     const rows = db.prepare('SELECT hour, rx, tx, online_sec FROM usage WHERE router = ? AND mac = ? AND hour >= ? ORDER BY hour').all(id(), m, Math.floor(from.getTime() / 3_600_000))
     return { from: from.getTime(), days, rows }
   },
+  'GET /usage/devices': (a) => {
+    const days = Math.min(Math.max(Number(a.days) || 7, 1), 60)
+    return db.prepare(`SELECT u.mac, coalesce(d.name, nullif(d.hostname, ''), '') AS name, sum(u.rx) AS rx, sum(u.tx) AS tx, sum(u.online_sec) AS online_sec
+      FROM usage u LEFT JOIN devices d ON d.router = u.router AND d.mac = u.mac WHERE u.router = ? AND u.mac != '' AND u.hour >= ? GROUP BY u.mac ORDER BY rx + tx DESC, online_sec DESC LIMIT 100`)
+      .all(id(), Math.floor(Date.now() / 3_600_000) - days * 24)
+  },
   'GET /health': (a) => healthHistory(Math.min(Math.max(Number(a.hours) || 24, 1), 720)),
   'GET /events': (a) => (db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(Math.min(Number(a.limit) || 300, 1000)) as { data: string }[]).map((e) => ({ ...e, data: JSON.parse(e.data) })),
   'POST /events/clear': () => { db.exec('DELETE FROM events'); return { ok: true } },
@@ -87,6 +95,7 @@ export const api: Record<string, Handler> = {
   'POST /settings': (a) => {
     if (a.goal !== undefined) setting.set('dnsGoal', ['fast', 'secure', 'family', 'adblock'].includes(a.goal as string) ? a.goal : bad('Unknown DNS goal.'))
     if (a.notifications !== undefined) setting.set('notifications', bool(a.notifications, 'notifications'))
+    if (a.ai !== undefined) setting.set('ai', ['off', 'read', 'full'].includes(a.ai as string) ? a.ai : bad('Unknown AI access level.'))
     if (a.onboarded !== undefined) setting.set('onboarded', bool(a.onboarded, 'onboarded'))
     if (a.autopilot !== undefined) {
       const p = a.autopilot as Args
@@ -103,6 +112,10 @@ export const api: Record<string, Handler> = {
     return { ok: true }
   },
   'POST /settings/app-lock': (a) => appLock.enable(bool(a.on, 'on')),
+
+  // AI apps
+  'POST /ai': (a) => callAi(text(a.tool, 'Tool', 60), a.args),
+  'GET /report': () => ({ text: shareReport() }),
 
   // tools
   'GET /dns': () => ({ presets: PRESETS, last: lastRun<DnsResult[]>('dns') }),
