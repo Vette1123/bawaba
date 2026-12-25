@@ -18,7 +18,7 @@ document.documentElement.classList.add(theme === 'system' ? (matchMedia('(prefer
 if (APP) {
   inApp()
   if (DEMO) void import('./lib/demo.ts').then((d) => d.demoPhone(push))
-  else void import('./lib/phone.ts').then((p) => p.start())
+  void import('./lib/phone.ts').then((p) => p.start())
 } else startPwa()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
