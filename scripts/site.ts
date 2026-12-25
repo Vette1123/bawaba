@@ -248,6 +248,18 @@ const bar = (lang: Lang, sub: string, b: Build) => {
   return `<div class="bar"><a href="${p.path}">${b.mark}<span>${lang === 'ar' ? 'بوابة' : 'Bawaba'}</span></a><span class="links"><a href="${REPO}">GitHub</a><a href="${PAGES[p.other].path}${sub}" lang="${p.other}" hreflang="${p.other}">${p.otherName}</a></span></div>`
 }
 
+/** The title, text and picture a shared link shows. */
+const share = (lang: Lang, title: string, description: string, url: string) => `<meta property="og:type" content="website">
+<meta property="og:site_name" content="Bawaba">
+<meta property="og:title" content="${escape(title)}">
+<meta property="og:description" content="${escape(description)}">
+<meta property="og:url" content="${url}">
+<meta property="og:image" content="${SITE}/${PAGES[lang].share}">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:locale" content="${lang === 'ar' ? 'ar_EG' : 'en_GB'}">
+<meta name="twitter:card" content="summary_large_image">`
+
 export function page(lang: Lang, readme: string, b: Build) {
   const p = PAGES[lang], url = SITE + p.path
   const { title, lead, body } = parts(readme)
@@ -258,16 +270,7 @@ export function page(lang: Lang, readme: string, b: Build) {
 <link rel="canonical" href="${url}">
 ${twins('')}
 <meta name="robots" content="max-image-preview:large">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Bawaba">
-<meta property="og:title" content="${escape(p.title)}">
-<meta property="og:description" content="${escape(p.description)}">
-<meta property="og:url" content="${url}">
-<meta property="og:image" content="${SITE}/${p.share}">
-<meta property="og:image:width" content="1280">
-<meta property="og:image:height" content="640">
-<meta property="og:locale" content="${lang === 'ar' ? 'ar_EG' : 'en_GB'}">
-<meta name="twitter:card" content="summary_large_image">
+${share(lang, p.title, p.description, url)}
 ${json({ '@context': 'https://schema.org', '@graph': [
     SITE_FACTS,
     { ...APP_FACTS, description: p.description },
@@ -297,10 +300,13 @@ ${html}<p class="end"><a href="${p.path}privacy/">${p.policyName}</a></p></main>
 export function policy(lang: Lang, markdown: string, b: Build) {
   const p = PAGES[lang], [, title, lead, body] = markdown.replaceAll('\r\n', '\n').match(/^# (.+)\n\n(.+)\n([\s\S]+)$/)!
   const { html } = toHtml(body!, lang, b.size)
-  const head = `<title>${escape(title!)} | ${lang === 'ar' ? 'بوابة' : 'Bawaba'}</title>
+  const name = `${title} | ${lang === 'ar' ? 'بوابة' : 'Bawaba'}`, url = `${SITE}${p.path}privacy/`
+  const head = `<title>${escape(name)}</title>
 <meta name="description" content="${escape(lead!)}">
-<link rel="canonical" href="${SITE}${p.path}privacy/">
-${twins('privacy/')}`
+<link rel="canonical" href="${url}">
+${twins('privacy/')}
+${share(lang, name, lead!, url)}
+${json({ '@context': 'https://schema.org', '@graph': [SITE_FACTS, { '@type': 'WebPage', '@id': url, name, description: lead, url, inLanguage: lang, isPartOf: { '@id': SITE_FACTS['@id'] }, about: { '@id': APP_FACTS['@id'] } }, APP_FACTS] })}`
   return shell(lang, head, `<header class="door">
 <a class="skip" href="#text">${p.skip}</a>
 <div class="wrap">
