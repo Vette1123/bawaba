@@ -1,8 +1,8 @@
 # Bawaba (بوابة): a control panel for WE home routers
 
-[Live demo](https://vette1123.github.io/bawaba/) · [اقرأها بالعربي](README.ar.md) · [Supported routers](#supported-routers) · [Install](#install)
+[Live demo](https://bawaba.mohamedgado.com/) · [اقرأها بالعربي](README.ar.md) · [Supported routers](#supported-routers) · [Install](#install)
 
-[![Bawaba film: the last 24 hours of a line, a DNS race, blocking devices, the assistant, Claude and the phone app](docs/film.webp)](https://vette1123.github.io/bawaba/film.mp4)
+[![Bawaba film: the last 24 hours of a line, a DNS race, blocking devices, the assistant, Claude and the phone app](docs/film.webp)](https://bawaba.mohamedgado.com/film.mp4)
 
 Bawaba runs on your Mac and takes over the router that WE (Telecom Egypt) gave you. You see who is online, block or slow down a device, find the DNS that answers fastest from your home, and fix slow Wi-Fi. It works in English and Arabic, installs on your phone, and lets Claude look at the network with you.
 

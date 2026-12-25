@@ -39,7 +39,7 @@ jobs:
         with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-        env: { VITE_DEMO: '1', BASE: /bawaba/ }
+        env: { VITE_DEMO: '1' }
       - run: cp docs/film.mp4 dist/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

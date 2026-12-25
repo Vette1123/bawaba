@@ -25,7 +25,6 @@ const icon: Plugin = {
 
 export default defineConfig({
   root: 'web',
-  base: process.env.BASE ?? '/',
   plugins: [react(), tailwindcss(), icon, stamp],
   resolve: { alias: { '@': new URL('./web/src', import.meta.url).pathname } },
   build: { outDir: '../dist', emptyOutDir: true },
