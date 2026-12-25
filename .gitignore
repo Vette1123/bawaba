@@ -7,3 +7,4 @@ captures
 video/out
 # The Android app is a repository of its own, checked out here.
 /app/
+_site/

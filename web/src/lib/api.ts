@@ -14,7 +14,7 @@ export type { Signal, Neighbor, Verdict, PingStats } from '../../../server/tools
 export type { Ddns, Dmz, LineStats, MobileInfo, OffHours, Sms, WifiNetwork, LanSettings, PortForward, Toggle } from '../../../server/drivers/types.ts'
 export type { Schedule } from '../../../server/access.ts'
 
-export const DEMO = import.meta.env.VITE_DEMO === '1' || new URLSearchParams(location.search).has('demo')
+export const DEMO = import.meta.env.MODE === 'demo' || new URLSearchParams(location.search).has('demo')
 /** Inside the Android app, where the engine sits in the same phone and `phone.ts` asks it. */
 export const APP = import.meta.env.VITE_APP === '1'
 
@@ -69,6 +69,8 @@ export const useCall = <T>(method: string, enabled = true, every?: number) =>
 
 export const SITE = 'https://bawaba.mohamedgado.com'
 export const APK = 'https://github.com/Vette1123/bawaba/releases/latest/download/bawaba.apk'
+/** Google Play answers 404 to everyone outside a closed test, so until Bawaba is public there its button asks to join. Then: play.google.com/store/apps/details?id=com.mohamedgado.bawaba */
+export const PLAY = 'mailto:hello@mohamedgado.com?subject=Bawaba%20on%20Google%20Play&body=The%20Google%20account%20on%20my%20phone%3A%20'
 /** What Android allows, in the app only. `wifi` is whether the phone is on a home network. */
 export interface Phone { version: string; wifi: boolean; network: boolean; alerts: boolean; location: boolean; battery: boolean; store: boolean }
 type Events = { phone: Phone; fresh: string | null; snapshot: Snapshot | null; checkup: { step: string | null }; report: unknown; dns: unknown; speed: unknown; online: boolean }

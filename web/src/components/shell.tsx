@@ -2,8 +2,9 @@ import { Activity, BookOpen, House, Menu, Router as RouterIcon, ScrollText, Sett
 import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { contact } from '@/components/bits'
+import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { APP, DEMO, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
+import { APK, APP, DEMO, PLAY, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
@@ -121,8 +122,8 @@ function RouterLine({ state, snapshot, onGo }: { state: AppState; snapshot: Snap
 }
 
 export function Shell({ state, snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
-  const { t, ago } = useI18n()
-  const online = useLive('online')
+  const { t, ago, lang } = useI18n()
+  const online = useLive('online'), site = lang === 'ar' ? '/ar/' : '/'
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
       <aside className="sticky top-0 hidden h-dvh flex-col bg-door [--ring:var(--door-brass)] text-door-foreground lg:flex">
@@ -142,9 +143,14 @@ export function Shell({ state, snapshot, route, children }: ViewProps & { route:
           </p>
         )}
         {DEMO && !APP && !BARE && (
-          <p className="flex flex-wrap items-center justify-center gap-x-4 border-b bg-brass-soft px-4 py-2 text-center text-sm">
-            {t('app.demo')} <a className="font-medium underline" href="https://github.com/Vette1123/bawaba">{t('app.get')}</a>
-          </p>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 border-b bg-brass-soft px-4 py-2 text-center text-sm">
+            <p>{t('app.demo')}. <a className="-my-2 inline-flex min-h-11 items-center font-medium underline" href={site}>{t('app.site')}</a></p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {/* The download starts, then the page with the install steps opens under it. */}
+              <Button asChild className="h-11 px-4 lg:h-9"><a href={APK} onClick={() => setTimeout(() => { location.href = `${site}${lang === 'ar' ? '#على-موبايل-أندرويد' : '#on-an-android-phone'}` }, 400)}>{t('app.get')}</a></Button>
+              <Button asChild variant="outline" className="h-11 px-4 lg:h-9"><a href={PLAY}>{t('app.play')}</a></Button>
+            </div>
+          </div>
         )}
         {online === false && <p role="alert" className="bg-destructive/12 px-4 py-2 text-center text-sm">{t(AWAY ? 'app.unreachable' : 'app.offline')}</p>}
         {snapshot?.router.family === 'any' && !['router', 'settings', 'guide', 'log'].includes(route) && (
