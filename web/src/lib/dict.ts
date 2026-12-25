@@ -40,6 +40,8 @@ export const dict = {
   'here.version': ['Version {v}', 'نسخة {v}'],
   'app.updated': ['Updated {time}', 'آخر تحديث {time}'],
   'app.demo': ['Demo with made-up data', 'عرض تجريبي ببيانات غير حقيقية'],
+  'app.demo.try': ['Look around with made-up data', 'اتفرّج ببيانات غير حقيقية'],
+  'app.demo.leave': ['Leave the demo', 'اخرج من العرض التجريبي'],
   'app.get': ['Get Bawaba on GitHub', 'حمّل بوابة من GitHub'],
   'app.unreachable': ['Can’t reach your Mac. It may be asleep, or this phone is not on the home Wi-Fi.', 'مش قادر أوصل للماك. ممكن يكون نايم، أو الموبايل مش على واي فاي البيت.'],
   'app.update': ['A new version of Bawaba is ready', 'فيه نسخة جديدة من بوابة'],

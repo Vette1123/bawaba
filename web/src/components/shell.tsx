@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { contact } from '@/components/bits'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
-import { DEMO, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
+import { APP, DEMO, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
@@ -136,7 +136,12 @@ export function Shell({ state, snapshot, route, children }: ViewProps & { route:
         {snapshot && <span dir="auto" className={cn('min-w-0 truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(SHORT[contact(snapshot.error)] ?? contact(snapshot.error)) : snapshot.router.name ?? t('app.updated', { time: ago(snapshot.at) })}</span>}
       </header>
       <div className="min-w-0">
-        {DEMO && !BARE && (
+        {DEMO && APP && !BARE && (
+          <p className="flex flex-wrap items-center justify-center gap-x-3 border-b bg-brass-soft px-4 py-2 text-center text-sm">
+            {t('app.demo')}. <a className="-my-2 inline-flex min-h-11 items-center font-medium underline" href="./">{t('app.demo.leave')}</a>
+          </p>
+        )}
+        {DEMO && !APP && !BARE && (
           <p className="flex flex-wrap items-center justify-center gap-x-4 border-b bg-brass-soft px-4 py-2 text-center text-sm">
             {t('app.demo')} <a className="font-medium underline" href="https://github.com/Vette1123/bawaba">{t('app.get')}</a>
           </p>

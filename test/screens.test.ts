@@ -7,7 +7,8 @@ import { createServer } from 'vite'
 
 // The real screens, drawn to text without a browser.
 Object.assign(globalThis, { location: new URL('http://localhost/'), localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
-const vite = await createServer({ configFile: join(import.meta.dirname, '../vite.config.ts'), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } })
+const serve = (define = {}) => createServer({ define, configFile: join(import.meta.dirname, '../vite.config.ts'), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } })
+const vite = await serve()
 after(() => vite.close())
 const load = (file: string) => vite.ssrLoadModule(`/src/${file}`)
 const [{ I18nProvider }, { queryClient }, { QueryClientProvider }] = await Promise.all([load('lib/i18n.tsx'), load('lib/api.ts'), import('@tanstack/react-query')])
@@ -53,4 +54,17 @@ test('the form for another router is in the address, so the back button can clos
   assert.doesNotMatch(at('#/home'), /id="pw"/)
   assert.match(at('#/connect/new'), /id="pw"/)
   location.hash = ''
+})
+
+test('the app shows every screen with made-up data to someone without a router, and the website keeps its own demo', async () => {
+  const inside = await serve({ 'import.meta.env.VITE_APP': '"1"' })
+  after(() => inside.close())
+  const state = { active: null, gateway: '192.168.1.1', auto: null, settings: {}, routers: [] }
+  const screens = async (server: typeof vite) => {
+    const load = (file: string) => server.ssrLoadModule(`/src/${file}`)
+    const [{ I18nProvider }, { queryClient }, { Connect, Reach }] = await Promise.all([load('lib/i18n.tsx'), load('lib/api.ts'), load('pages/connect.tsx')])
+    return [h(Connect, { state }), h(Reach, { phone: { wifi: false } })].map((s) => renderToStaticMarkup(h(I18nProvider, null, h(QueryClientProvider, { client: queryClient, children: s }))))
+  }
+  for (const html of await screens(inside)) assert.match(html, /<a [^>]*href="\?demo#\/home"[^>]*>Look around with made-up data</)
+  for (const html of await screens(vite)) assert.doesNotMatch(html, /made-up data/)
 })
