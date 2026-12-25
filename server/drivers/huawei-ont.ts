@@ -2,7 +2,8 @@ import type { Family } from './registry.ts'
 import { RouterHttp, type Reply } from './http.ts'
 import { objects, records, vars } from './jsdata.ts'
 import {
-  normMac, RouterError, type Band, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
+  normMac, RouterError, type Band, type Credentials, type Device, type Driver, type LanPatch, type LanSettings, type LineStats, type RouterInfo,
+  type Toggle, type WanStatus, type WifiNetwork, type WifiPatch,
 } from './types.ts'
 
 /**
@@ -21,12 +22,30 @@ const PAGE = {
   parental: 'html/bbsp/parentalctrl/parentalctrlstatus_egypt.asp',
   parentalData: 'html/bbsp/common/parentalctrlinfo.asp',
   manage: 'html/ssmp/devicemanagement/devicemanagement.asp',
+  wlan: 'html/amp/wlanbasic/WlanBasic.asp',
+  wlanList: 'html/amp/common/wlan_list.asp',
+  radio: 'html/amp/wlanadv/WlanAdvance.asp',
+  radioData: 'html/amp/wlanadv/wlanadvance_com_api.asp',
+  channels: 'html/amp/common/WlanChannel.asp',
+  dhcp: 'html/bbsp/dhcpservercfg/dhcp2.asp',
+  upnp: 'html/bbsp/upnp/upnp.asp',
 }
+const LAN = 'InternetGatewayDevice.LANDevice.1'
+/** What the router's own page sends for each choice. */
+const SECURITY: Record<string, Record<string, string>> = {
+  WPA2: { 'y.BeaconType': '11i', 'y.IEEE11iAuthenticationMode': 'PSKAuthentication', 'y.IEEE11iEncryptionModes': 'AESEncryption' },
+  'WPA/WPA2': { 'y.BeaconType': 'WPAand11i', 'y.X_HW_WPAand11iAuthenticationMode': 'PSKAuthentication', 'y.X_HW_WPAand11iEncryptionModes': 'TKIPandAESEncryption' },
+}
+const BEACON: Record<string, string> = { '11i': 'WPA2', WPAand11i: 'WPA/WPA2' }
+/** Channel width in MHz, as this family numbers it. */
+const WIDTH: Record<string, string> = { '20': '1', '20/40': '0', '40': '2', '20/40/80': '3' }
 const SEC = 'InternetGatewayDevice.X_HW_Security'
 const QUEUE = 'InternetGatewayDevice.QueueManagement'
 const TEMPLATE = `${SEC}.ParentalCtrl.Templates.1`
 const MAIN_SSIDS = ['1', '5'] // instance 1 is 2.4 GHz, 5 is 5 GHz
 const MAX_BLOCKED = 8
+/** How long a change may take to show. Tests shorten it. */
+export const CONFIRM = { tries: 9, waitMs: 4000 }
 
 const num = (s: string | undefined) => {
   const n = Number(String(s ?? '').replace('%', '').trim())
@@ -245,6 +264,173 @@ export class HuaweiOnt implements Driver {
     let rx = 0, tx = 0
     for (const a of objects(t, 'WANStats')) { tx += num(a[2]) ?? 0; rx += num(a[6]) ?? 0 }
     return { connected: rx > 0, rxBytes: rx, txBytes: tx }
+  }
+
+  // ---- Wi-Fi
+
+  #allowed = new Map<string, number[]>()
+
+  /** The router's own answer to which channels it may use at this width. */
+  async #channels(band: Band, country: string, standard: string, width: string) {
+    const ask = { freq: band === '5' ? '5G' : '2G', country, standard, width }
+    const key = JSON.stringify(ask)
+    if (!this.#allowed.has(key)) {
+      const t = await this.page(`${PAGE.channels}?&1=1`, ask).catch(absent)
+      this.#allowed.set(key, (t?.match(/^[\s\uFEFF]*([\d,\s]+)/)?.[1] ?? '').split(',').map(Number).filter((n) => n > 0))
+    }
+    return this.#allowed.get(key)!
+  }
+
+  async #wlans() {
+    const [basic, radio, lists] = [await this.page(PAGE.wlan), await this.page(PAGE.radioData), await this.page(PAGE.wlanList)]
+    const by = (t: string, ctor: string) => (domain: string) => records(t, ctor).find((x) => x.domain === domain)
+    const theirs = new Set(records(lists, 'stIspWlan').map((x) => x.SSID_IDX)) // WE's own hotspots, not the owner's
+    const on = by(lists, 'stWlanEnable')(LAN)?.enable !== '0'
+    return records(basic, 'stWlan').filter((x) => /\.\d+$/.test(x.domain ?? '')).map((x) => ({
+      ...x, on, id: x.domain!.split('.').pop()!, radio: by(radio, 'stWlanWifi')(x.domain!) ?? {},
+      key: by(basic, 'stPreSharedKey')(`${x.domain}.PreSharedKey.1`)?.psk, wps: by(basic, 'stWpsPin')(`${x.domain}.WPS`)?.Enable,
+    } as Record<string, string> & { on: boolean; id: string; radio: Record<string, string>; key?: string; wps?: string })).filter((x) => !theirs.has(x.id))
+  }
+
+  async wifi(): Promise<WifiNetwork[]> {
+    const out: WifiNetwork[] = []
+    for (const w of await this.#wlans()) {
+      const band = ssidBand(w.id) as '2.4' | '5'
+      const open = w.BeaconType === 'Basic' && w.BasicEncryptionModes === 'None'
+      const security = open ? 'Open' : w.BeaconType === 'Basic' ? 'WEP' : BEACON[w.BeaconType!] ?? w.BeaconType!
+      const channel = w.radio.AutoChannelEnable === '1' ? 0 : num(w.radio.Channel)
+      const width = Object.keys(WIDTH).find((k) => WIDTH[k] === w.radio.X_HW_HT20)
+      const allowed = await this.#channels(band, w.radio.RegulatoryDomain ?? 'EG', w.radio.X_HW_Standard ?? '', w.radio.X_HW_HT20 ?? '')
+      out.push({
+        id: w.id, band, ssid: w.ssid ?? '', enabled: w.on && w.enable === '1', hidden: w.wlHide === '0',
+        password: open || !w.key || /^\*+$/.test(w.key) ? undefined : w.key,
+        security, securityOptions: [...new Set([security, ...Object.keys(SECURITY)])],
+        channel, channelOptions: allowed.length ? [...new Set([0, ...allowed, channel ?? 0])].sort((a, b) => a - b) : undefined,
+        width, widthOptions: width ? ['20', '20/40', '40', ...(band === '5' ? ['20/40/80'] : [])] : undefined,
+        powerPct: num(w.radio.TransmitPower), maxClients: num(w.DeviceNum), wps: w.wps === undefined ? undefined : w.wps === '1',
+      })
+    }
+    return out
+  }
+
+  async setWifi(id: string, patch: WifiPatch) {
+    const all = await this.#wlans()
+    const w = all.find((x) => x.id === id)
+    if (!w) throw new RouterError('invalid', 'No such Wi-Fi network.')
+    const { ssid, enabled, hidden, password, security, channel, width, powerPct, maxClients, wps } = patch
+    if (security !== undefined && !(security in SECURITY)) throw new RouterError('invalid', 'Bawaba can set WPA2 or WPA/WPA2 on this router.')
+    if (width !== undefined && !(width in WIDTH)) throw new RouterError('invalid', 'Unknown channel width.')
+    if (password !== undefined && w.BeaconType === 'Basic' && !security) throw new RouterError('invalid', 'This network is open. Choose WPA2 together with the password.')
+    if (channel) {
+      const country = w.radio.RegulatoryDomain ?? 'EG', ht = width ? WIDTH[width]! : w.radio.X_HW_HT20 ?? ''
+      const allowed = await this.#channels(ssidBand(id), country, w.radio.X_HW_Standard ?? '', ht)
+      if (allowed.length && !allowed.includes(channel)) throw new RouterError('invalid', `This router cannot use channel ${channel} here.`)
+    }
+
+    // Channel, width and power belong to the band. The router keeps them on the band's first network.
+    const main = all.find((x) => ssidBand(x.id) === ssidBand(id))!
+    const radio: Record<string, string> = {
+      ...(channel !== undefined && { 'y.Channel': String(channel), 'y.AutoChannelEnable': channel ? '0' : '1' }),
+      ...(width !== undefined && { 'y.X_HW_HT20': WIDTH[width]! }),
+      ...(powerPct !== undefined && { 'y.TransmitPower': String(powerPct) }),
+    }
+    const basic: Record<string, string> = {
+      ...(ssid !== undefined && { 'y.SSID': ssid }), ...(hidden !== undefined && { 'y.SSIDAdvertisementEnabled': hidden ? '0' : '1' }),
+      ...(enabled !== undefined && { 'y.Enable': enabled ? '1' : '0' }), ...(maxClients !== undefined && { 'y.X_HW_AssociateNum': String(maxClients) }),
+      ...(security && SECURITY[security]),
+    }
+    const targets: Record<string, string> = { ...(Object.keys(basic).length && { y: w.domain! }) }
+    if (password !== undefined) { targets.k = `${w.domain}.PreSharedKey.1`; basic['k.PreSharedKey'] = password }
+    if (wps !== undefined) { targets.z = `${w.domain}.WPS`; basic['z.Enable'] = wps ? '1' : '0' }
+
+    const wanted = { ssid, enabled, hidden, password, security, channel, width, powerPct, maxClients, wps }
+    const saved = async () => {
+      const now = (await this.wifi()).find((x) => x.id === id)
+      return !!now && Object.entries(wanted).every(([k, v]) => v === undefined || now[k as keyof typeof wanted] === v || (k === 'password' && !now.password))
+    }
+    if (enabled && !w.on) await this.#lossy(() => this.write('set', PAGE.wlan, { y: LAN }, { 'y.X_HW_WlanEnable': '1' }))
+    const radioTaken = Object.keys(radio).length ? await this.#lossy(() => this.write('set', PAGE.radio, { y: main.domain! }, radio)) : true
+    const basicTaken = Object.keys(basic).length ? await this.#lossy(() => this.write('set', PAGE.wlan, targets, basic)) : true
+    await this.#confirm(saved, radioTaken && basicTaken, 'The router accepted the Wi-Fi change but did not save it.')
+  }
+
+  /** A Wi-Fi restart can cut the answer off. False then: the change may or may not have happened. */
+  async #lossy(change: () => Promise<void>) {
+    try { await change(); return true } catch (e) {
+      if (e instanceof RouterError && e.code === 'unreachable') return false
+      throw e
+    }
+  }
+
+  /** Reads back until the change shows. The radio needs a while, and this Mac may be off the Wi-Fi meanwhile. */
+  async #confirm(saved: () => Promise<boolean>, taken: boolean, message: string) {
+    let gone: unknown = null
+    for (let i = 0; i < CONFIRM.tries; i++) {
+      if (i) await new Promise((r) => setTimeout(r, CONFIRM.waitMs))
+      try {
+        if (await saved()) return
+        gone = null
+      } catch (e) {
+        if (!(e instanceof RouterError) || !['unreachable', 'expired', 'session_busy'].includes(e.code)) throw e
+        gone = e
+      }
+    }
+    // The router said yes and then this Mac lost the Wi-Fi it just renamed: that is the change working.
+    if (gone && taken) return
+    throw gone ?? new RouterError('rejected', message)
+  }
+
+  // ---- home network
+
+  async lan(): Promise<LanSettings> {
+    const t = await this.page(PAGE.dhcp)
+    const d = records(t, 'dhcpmainst').find((x) => x.domain) ?? {}
+    const own = records(t, 'stipaddr').find((x) => x.domain) ?? {}
+    const dns = (d.MainDNS || d.DNSServers || '').split(',').map((x) => x.trim()).filter((x) => x && x !== '0.0.0.0')
+    return {
+      routerIp: own.ipaddr ?? '', subnet: own.subnetmask ?? '', dhcpEnabled: d.enable === '1', rangeStart: d.startip ?? '', rangeEnd: d.endip ?? '',
+      leaseSec: num(d.leasetime), dnsAuto: !dns.length, dns,
+    }
+  }
+
+  async setLan(patch: LanPatch) {
+    const now = await this.lan()
+    if (!now.routerIp) throw new RouterError('unsupported', 'The router did not show its network settings.')
+    const dns = patch.dnsAuto === true ? [] : patch.dns?.slice(0, 2)
+    if (patch.dnsAuto === false && !dns?.length && now.dnsAuto) throw new RouterError('invalid', 'Choose at least one DNS server.')
+    const next = { ...now, ...patch }
+    if (patch.rangeStart !== undefined || patch.rangeEnd !== undefined) {
+      const n = (ip: string) => ip.split('.').reduce((sum, x) => sum * 256 + Number(x), 0)
+      const mask = n(now.subnet), net = (ip: string) => (n(ip) & mask) >>> 0
+      const [from, to, own] = [n(next.rangeStart), n(next.rangeEnd), n(now.routerIp)]
+      if (net(next.rangeStart) !== net(now.routerIp) || net(next.rangeEnd) !== net(now.routerIp) || from > to || (own >= from && own <= to)) {
+        throw new RouterError('invalid', `The addresses must be in the router's network and leave out ${now.routerIp}.`)
+      }
+    }
+    const fields: Record<string, string> = {
+      ...(dns && { 'z.X_HW_DNSList': dns.join(',') }), ...(patch.dhcpEnabled !== undefined && { 'z.DHCPServerEnable': patch.dhcpEnabled ? '1' : '0' }),
+      ...(patch.rangeStart !== undefined && { 'z.MinAddress': patch.rangeStart }), ...(patch.rangeEnd !== undefined && { 'z.MaxAddress': patch.rangeEnd }),
+      ...(patch.leaseSec !== undefined && { 'z.DHCPLeaseTime': String(patch.leaseSec) }),
+    }
+    if (!Object.keys(fields).length) return
+    const taken = await this.#lossy(() => this.write('set', PAGE.dhcp, { z: `${LAN}.LANHostConfigManagement` }, fields))
+    await this.#confirm(async () => {
+      const got = await this.lan()
+      return (!dns || got.dns.join() === dns.join()) && (['dhcpEnabled', 'rangeStart', 'rangeEnd', 'leaseSec'] as const).every((k) => patch[k] === undefined || got[k] === patch[k])
+    }, taken, 'The router accepted the change but did not save it.')
+  }
+
+  async toggles(): Promise<Toggle[]> {
+    const t = await this.page(PAGE.upnp).catch(absent)
+    const on = t?.match(/enblMainUpnp\s*=\s*['"]([01])['"]/)?.[1]
+    return on ? [{ id: 'upnp', value: on, options: ['0', '1'] }] : []
+  }
+
+  async setToggle(id: string, value: string) {
+    if (id !== 'upnp' || !['0', '1'].includes(value)) throw new RouterError('invalid', 'No such switch.')
+    const root = 'InternetGatewayDevice.X_HW_'
+    await this.write('set', PAGE.upnp, { x: `${root}MainUPnP`, y: `${root}SlvUPnP` }, { 'x.Enable': value, 'y.Enable': value })
+    if ((await this.toggles())[0]?.value !== value) throw new RouterError('rejected', 'The router accepted the change but did not save it.')
   }
 
   // ---- blocking

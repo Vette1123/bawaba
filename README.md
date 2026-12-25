@@ -44,7 +44,7 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 
 | Router | See status | Block, pause, schedule | Speed limit | Wi-Fi | DNS and DHCP | Port forwards |
 |---|---|---|---|---|---|---|
-| Huawei DN8245V-56, DN8245V-70, HG8245H, HG8245Q2, HG8245H5, EG8145V5 | Yes | Yes | Yes | | | |
+| Huawei DN8245V-56, DN8245V-70, HG8245H, HG8245Q2, HG8245H5, EG8145V5 | Yes | Yes | Yes | Yes | Yes | |
 | ZTE H188A, H168N V3.5 and V3.1, H288A, F680 | Yes | Yes | | Yes | Yes | Yes |
 | Huawei HG630 V2, DG8045, HG633 | Yes | Yes (1) | | Yes | | |
 | Fiberhome HG6145D2 | Yes | | | Yes | | |
@@ -54,7 +54,7 @@ All of them can restart the router and open its original page. The app hides wha
 
 (1) These routers block by time of day, so a blocked device gets one minute online at 04:00.
 
-This is a first release. The drivers pass their tests against sample pages, but none has been confirmed on real hardware yet, and Fiberhome is the least certain. If yours works, or doesn't, please [open an issue](https://github.com/Vette1123/bawaba/issues) with the model name.
+This is a first release. Signing in and reading everything is confirmed on a real DN8245V-56. Changes, and every other model, have only passed tests against sample pages, and Fiberhome is the least certain. If yours works, or doesn't, please [open an issue](https://github.com/Vette1123/bawaba/issues) with the model name.
 
 ## Install
 

@@ -37,6 +37,9 @@ function Share({ network: n, password }: { network: WifiNetwork; password?: stri
   )
 }
 
+/** Some routers call WPA2 by the number of its standard. */
+const SECURITY: Record<string, string> = { '11i': 'WPA2', WPAand11i: 'WPA/WPA2' }
+
 function Network({ network: n, canSet }: { network: WifiNetwork; canSet: boolean }) {
   const { t, num } = useI18n()
   const [f, setF] = useState<WifiNetwork>({ ...n, password: undefined })
@@ -51,7 +54,7 @@ function Network({ network: n, canSet }: { network: WifiNetwork; canSet: boolean
       <FieldLabel htmlFor={id(k)}>{label}</FieldLabel>
       <Select disabled={!canSet} value={String(f[k])} onValueChange={(v) => setF({ ...f, [k]: k === 'channel' ? Number(v) : v })}>
         <SelectTrigger id={id(k)} className="w-full"><SelectValue /></SelectTrigger>
-        <SelectContent>{options.map((o) => <SelectItem key={o} value={String(o)}>{show(o)}</SelectItem>)}</SelectContent>
+        <SelectContent>{[...new Set([...options, n[k]!])].map((o) => <SelectItem key={o} value={String(o)}>{show(o)}</SelectItem>)}</SelectContent>
       </Select>
     </Field>
   ) : null
@@ -79,9 +82,9 @@ function Network({ network: n, canSet }: { network: WifiNetwork; canSet: boolean
           </InputGroup>
         </Field>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          {pick('security', t('wifi.security'), n.securityOptions)}
+          {pick('security', t('wifi.security'), n.securityOptions, (v) => (/^(open|none)$/i.test(String(v)) ? t('wifi.open') : SECURITY[v] ?? String(v)))}
           {pick('channel', t('wifi.channel'), n.channelOptions, (v) => (Number(v) === 0 ? t('auto') : String(v)))}
-          {pick('width', t('wifi.width'), n.widthOptions)}
+          {pick('width', t('wifi.width'), n.widthOptions, (v) => (/^\d/.test(String(v)) ? t('wifi.mhz', { w: `\u2066${String(v).replaceAll('_', '/').replace(/ ?mhz$/i, '')}\u2069` }) : String(v)))}
           {n.maxClients !== undefined && <Field><FieldLabel htmlFor={id('max')}>{t('wifi.max')}</FieldLabel><Input id={id('max')} type="number" min={1} max={128} disabled={!canSet} value={f.maxClients ?? ''} onChange={(e) => setF({ ...f, maxClients: e.target.value ? Number(e.target.value) : undefined })} /></Field>}
         </div>
         {n.powerPct !== undefined && (

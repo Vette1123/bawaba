@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { RouterHttp } from '../server/drivers/http.ts'
-import { huaweiOnt, type HuaweiOnt } from '../server/drivers/huawei-ont.ts'
+import { CONFIRM, huaweiOnt, type HuaweiOnt } from '../server/drivers/huawei-ont.ts'
 import type { RouterError } from '../server/drivers/types.ts'
 import { fakeHuawei, PHONE, RIGHT as creds, TV } from './fake-huawei.ts'
 
@@ -255,4 +255,130 @@ test('on firmware without a house ceiling, a limit touches that one device and n
   assert.ok(r.router.writes.every((w) => !w.form.has('z.X_HW_Bandwidth')))
   await r.driver.setLimit!(PHONE, {})
   assert.deepEqual([r.router.qos.up, r.router.qos.down, r.router.qos.rules.length], [0, 0, 0])
+})
+
+CONFIRM.waitMs = 5
+CONFIRM.tries = 4
+
+test('Wi-Fi shows the two home networks and never WE\'s own hotspots', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  const [low, high, ...rest] = await r.driver.wifi()
+  assert.equal(rest.length, 0)
+  assert.deepEqual({ ...low, channelOptions: low!.channelOptions!.length }, {
+    id: '1', band: '2.4', ssid: 'Home1', enabled: true, hidden: false, password: 'old-password', security: 'WPA2', securityOptions: ['WPA2', 'WPA/WPA2'],
+    channel: 11, channelOptions: 14, width: '20', widthOptions: ['20', '20/40', '40'], powerPct: 100, maxClients: 32, wps: false,
+  })
+  assert.deepEqual([high!.channel, high!.width, high!.channelOptions], [60, '20/40/80', [0, 36, 40, 44, 48, 52, 56, 60, 64]])
+  assert.equal(r.router.writes.length, 0)
+})
+
+test('a channel change sends the channel alone', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  await r.driver.setWifi('5', { channel: 36 })
+  assert.equal(r.router.writes.length, 1)
+  const [w] = r.router.writes
+  assert.deepEqual([...w!.form.keys()].sort(), ['x.X_HW_Token', 'y.AutoChannelEnable', 'y.Channel'])
+  assert.match(w!.url.search, /^\?y=InternetGatewayDevice\.LANDevice\.1\.WLANConfiguration\.5&RequestFile=html\/amp\/wlanadv\/WlanAdvance\.asp$/)
+  assert.deepEqual([r.router.wlan['5']!.channel, r.router.wlan['1']!.channel], ['36', '11'])
+  await r.driver.setWifi('5', { channel: 0 })
+  assert.equal((await r.driver.wifi())[1]!.channel, 0)
+})
+
+test('name, password, security, WPS and the device cap are saved on the network they belong to', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  await r.driver.setWifi('1', { ssid: 'بيتنا', password: 'new&pass=word', security: 'WPA/WPA2', hidden: true, wps: true, maxClients: 20 })
+  assert.equal(r.router.writes.length, 1)
+  const { ssid, psk, beacon, shown, wps, max } = r.router.wlan['1']!
+  assert.deepEqual([ssid, psk, beacon, shown, wps, max], ['بيتنا', 'new&pass=word', 'WPAand11i', '0', '1', '20'])
+  assert.deepEqual([r.router.wlan['5']!.ssid, r.router.wlan['3']!.psk], ['Home5', 'old-password'])
+})
+
+test('switching a network on also switches the radio on when it was off', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.wlanOn = '0'; r.router.wlan['1']!.on = '0'
+  assert.deepEqual((await r.driver.wifi()).map((w) => w.enabled), [false, false])
+  await r.driver.setWifi('1', { enabled: true })
+  assert.deepEqual((await r.driver.wifi()).map((w) => w.enabled), [true, true])
+})
+
+test('Wi-Fi changes the router cannot take are refused before anything is sent', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  await assert.rejects(r.driver.setWifi('5', { channel: 149 }), { code: 'invalid' })
+  await assert.rejects(r.driver.setWifi('3', { ssid: 'mine' }), { code: 'invalid' }) // WE's hotspot
+  await assert.rejects(r.driver.setWifi('1', { security: 'Open' }), { code: 'invalid' })
+  r.router.wlan['1']!.beacon = 'Basic'
+  await assert.rejects(r.driver.setWifi('1', { password: 'long-enough' }), { code: 'invalid' })
+  assert.equal(r.router.writes.length, 0)
+})
+
+test('a change the router says yes to but does not keep is reported', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.forgetful = true
+  await assert.rejects(r.driver.setWifi('1', { channel: 1 }), { code: 'rejected' })
+  await assert.rejects(r.driver.setLan({ dnsAuto: false, dns: ['1.1.1.1'] }), { code: 'rejected' })
+  await assert.rejects(r.driver.setToggle('upnp', '1'), { code: 'rejected' })
+})
+
+test('an answer lost to the Wi-Fi restart is settled by reading back', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  r.router.dropReplyTo = 1
+  await r.driver.setWifi('5', { channel: 44 })
+  assert.equal(r.router.wlan['5']!.channel, '44')
+  assert.equal(r.router.writes.length, 1) // never sent twice
+})
+
+test('losing the Wi-Fi that was just renamed is success, losing it before an answer is not', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  const write = r.driver.write.bind(r.driver)
+  r.driver.write = async (...a) => { await write(...a); r.router.hangUp = true }
+  await r.driver.setWifi('5', { ssid: 'New name' })
+  r.router.hangUp = false
+  r.router.dropReplyTo = 2
+  r.driver.write = async (...a) => { try { await write(...a) } finally { r.router.hangUp = true } }
+  await assert.rejects(r.driver.setWifi('5', { ssid: 'Another' }), { code: 'unreachable' })
+})
+
+test('DNS is set and put back without touching anything else', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  assert.deepEqual(await r.driver.lan(), {
+    routerIp: '192.168.1.1', subnet: '255.255.255.0', dhcpEnabled: true, rangeStart: '192.168.1.2', rangeEnd: '192.168.1.65', leaseSec: 86400, dnsAuto: true, dns: [],
+  })
+  await r.driver.setLan({ dnsAuto: false, dns: ['1.1.1.3', '1.0.0.3'] })
+  const [w] = r.router.writes
+  assert.deepEqual([...w!.form.keys()].sort(), ['x.X_HW_Token', 'z.X_HW_DNSList'])
+  assert.match(w!.url.search, /^\?z=InternetGatewayDevice\.LANDevice\.1\.LANHostConfigManagement&RequestFile=html\/bbsp\/dhcpservercfg\/dhcp2\.asp$/)
+  const now = await r.driver.lan()
+  assert.deepEqual([now.dnsAuto, now.dns], [false, ['1.1.1.3', '1.0.0.3']])
+  await r.driver.setLan({ dnsAuto: true })
+  assert.deepEqual([r.router.lan.dns, (await r.driver.lan()).dnsAuto], ['', true])
+})
+
+test('an address range outside the home network, or over the router itself, is refused', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  for (const [rangeStart, rangeEnd] of [['192.168.2.2', '192.168.2.9'], ['192.168.1.90', '192.168.1.20'], ['192.168.1.1', '192.168.1.90']]) {
+    await assert.rejects(r.driver.setLan({ rangeStart, rangeEnd }), { code: 'invalid' })
+  }
+  assert.equal(r.router.writes.length, 0)
+  await r.driver.setLan({ rangeStart: '192.168.1.10', rangeEnd: '192.168.1.250', leaseSec: 3600 })
+  assert.deepEqual([r.router.lan.from, r.router.lan.to, r.router.lan.lease, r.router.lan.dns], ['192.168.1.10', '192.168.1.250', '3600', ''])
+})
+
+test('UPnP is a switch, and firmware without the page shows none', async (t) => {
+  const r = await fake(t)
+  await r.driver.login(creds)
+  assert.deepEqual(await r.driver.toggles(), [{ id: 'upnp', value: '0', options: ['0', '1'] }])
+  await r.driver.setToggle('upnp', '1')
+  assert.equal(r.router.upnp, '1')
+  r.router.forbidden = ['upnp.asp']
+  assert.deepEqual(await r.driver.toggles(), [])
 })
