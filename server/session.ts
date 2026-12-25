@@ -328,12 +328,15 @@ export const session = new Session()
 
 let timer: NodeJS.Timeout | undefined
 let running = false
-const jobs: (() => Promise<void>)[] = []
-/** Runs after every poll (timed pauses, assistant). */
-export const everyPoll = (fn: () => Promise<void>) => { jobs.push(fn) }
+type Job = () => Promise<number | null | void>
+const jobs: Job[] = []
+let due = Infinity
+/** Runs after every poll (timed pauses, assistant). A job may return the next moment it has to run on time. */
+export const everyPoll = (fn: Job) => { jobs.push(fn) }
 
 export async function runJobs() {
-  for (const j of jobs) await j().catch((e) => console.error('job failed:', e.message))
+  due = Infinity
+  for (const j of jobs) due = Math.min(due, await j().catch((e) => console.error('job failed:', e.message)) ?? Infinity)
 }
 
 async function loop() {
@@ -347,7 +350,8 @@ async function loop() {
     console.error('poll failed:', (e as Error).message)
   } finally {
     running = false
-    timer = later(loop, listeners.size ? 8_000 : PACE.idleMs)
+    const rest = listeners.size ? 8_000 : PACE.idleMs, left = due - Date.now()
+    timer = later(loop, left > 0 ? Math.min(rest, left + 500) : rest)
   }
 }
 export const wake = () => { clearTimeout(timer); timer = later(loop, 0) }
