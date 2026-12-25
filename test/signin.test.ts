@@ -439,3 +439,16 @@ test('another home with the same address moves Bawaba to its own router, once', 
   await auto.tick(); await auto.tick(); await auto.tick()
   assert.deepEqual(w.tried, ['parents'])
 })
+
+test('the log says which device or network a change was about', async (t) => {
+  const { round } = await home(t)
+  await round()
+  const before = session.snapshot!.devices.find((d) => d.mac === TV)!.name || TV
+  await post('/device/rename', { mac: TV, name: 'Living room' })
+  await call('setLimit', { mac: TV, downMbps: 5 })
+  const [wifi] = await session.driver!.wifi!()
+  await call('setWifi', { id: wifi!.id, patch: { ssid: 'New name' } })
+  const said = db.prepare("SELECT kind, data FROM events WHERE kind IN ('renamed', 'setLimit', 'setWifi') ORDER BY id").all().map((e) => ({ kind: e.kind, ...JSON.parse(String(e.data)) }))
+  assert.deepEqual(said.map((e) => [e.kind, e.was ?? null, e.name]), [['renamed', before, 'Living room'], ['setLimit', null, 'Living room'], ['setWifi', null, wifi!.ssid]])
+  assert.equal(said[2].ssid, 'New name')
+})

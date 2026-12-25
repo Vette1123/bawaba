@@ -1,8 +1,8 @@
 import { autopilot, apply, benchmarkDns, checkup, dismiss, dnsFilters, history, lastReport, lastRun, undo } from './assistant.ts'
-import { block, cutEveryone, extraTime, kick, leave, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
+import { block, cutEveryone, extraTime, kick, leave, letIn, nameOf, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
 import { appLock } from './applock.ts'
 import { bad, bool, call, int, privateIp, str, text, validIps, type Args } from './calls.ts'
-import { db, logEvent, setting } from './db.ts'
+import { db, logEvent, saveRun, setting } from './db.ts'
 import { families, identify } from './drivers/registry.ts'
 import { normMac, RouterError } from './drivers/types.ts'
 import { healthHistory } from './health.ts'
@@ -88,9 +88,9 @@ export const api: Record<string, Handler> = {
   'POST /door': (a) => setDoor(a.mode === 'ask' || a.mode === 'open' ? a.mode : bad('Choose "ask" or "open".')),
   'POST /device/everyone': (a) => cutEveryone(bool(a.on, 'on')),
   'POST /device/rename': (a) => {
-    const m = mac(a), name = str(a.name, 'Name', 40).trim()
+    const m = mac(a), name = str(a.name, 'Name', 40).trim(), was = nameOf(m)
     db.prepare('UPDATE devices SET name = ?, seen_ack = 1 WHERE router = ? AND mac = ?').run(name || null, id(), m)
-    logEvent(id(), 'renamed', { mac: m, name })
+    logEvent(id(), 'renamed', { mac: m, name, was })
     return session.poll()
   },
   'POST /device/seen': (a) => letIn(a.mac ? [mac(a)] : (session.snapshot?.devices ?? []).filter((d) => d.isNew).map((d) => d.mac)).then(() => session.poll()),
@@ -121,8 +121,8 @@ export const api: Record<string, Handler> = {
       .all(id(), Math.floor(Date.now() / 3_600_000) - days * 24)
   },
   'GET /health': (a) => healthHistory(Math.min(Math.max(Number(a.hours) || 24, 1), 720)),
-  'GET /events': (a) => (db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(Math.min(Number(a.limit) || 300, 1000)) as { data: string }[]).map((e) => ({ ...e, data: JSON.parse(e.data) })),
-  'POST /events/clear': () => { db.exec('DELETE FROM events'); return { ok: true } },
+  'GET /events': (a) => (db.prepare('SELECT * FROM events WHERE router IS ? ORDER BY id DESC LIMIT ?').all(session.router?.id ?? null, Math.min(Number(a.limit) || 300, 1000)) as { data: string }[]).map((e) => ({ ...e, data: JSON.parse(e.data) })),
+  'POST /events/clear': () => { db.prepare('DELETE FROM events WHERE router IS ?').run(session.router?.id ?? null); return { ok: true } },
 
   // assistant
   'GET /assistant': () => ({ report: lastReport(), history: session.router ? history(session.router.id) : [], autopilot: autopilot() }),
@@ -175,7 +175,7 @@ export const api: Record<string, Handler> = {
     return { near, own, best24: rateChannels(near, '2.4', own?.band === '2.4' ? own : undefined), best5: rateChannels(near, '5', own?.band === '5' ? own : undefined) }
   },
   'GET /speed': () => (db.prepare("SELECT data FROM runs WHERE kind = 'speed' ORDER BY id DESC LIMIT 30").all() as { data: string }[]).map((r) => JSON.parse(r.data)),
-  'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { db.prepare('INSERT INTO runs (at, kind, data) VALUES (?, ?, ?)').run(r.at, 'speed', JSON.stringify(r)); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.') }).finally(() => { speeding = null })),
+  'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { saveRun(session.router?.id ?? null, 'speed', r, r.at); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.') }).finally(() => { speeding = null })),
 }
 /** What the screens are told when something goes wrong. The full story of a bug stays in the log. */
 export function problem(e: unknown, route: string) {

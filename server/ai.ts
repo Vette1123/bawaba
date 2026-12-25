@@ -4,7 +4,7 @@ import { block, extraTime, kick, pause, setAllowance, setDoor, setPriority } fro
 import { AI_TOOLS, type AiToolName } from './ai-tools.ts'
 import { apply, benchmarkDns, checkup, history, lastReport, undo } from './assistant.ts'
 import { call } from './calls.ts'
-import { db, logEvent, setting } from './db.ts'
+import { db, logEvent, runs, setting } from './db.ts'
 import type { Finding } from './diagnose.ts'
 import type { RouterHttp } from './drivers/http.ts'
 import { RouterError } from './drivers/types.ts'
@@ -41,9 +41,9 @@ const tests: Record<string, (h: unknown) => Promise<unknown>> = {
 }
 
 const past: Record<string, (days: number) => unknown> = {
-  events: (d) => (db.prepare('SELECT at, kind, data FROM events WHERE at > ? ORDER BY id DESC LIMIT 200').all(Date.now() - d * 86_400_000) as { at: number; kind: string; data: string }[]).map((e) => ({ at: new Date(e.at).toISOString(), kind: e.kind, ...JSON.parse(e.data) })),
+  events: (d) => (db.prepare('SELECT at, kind, data FROM events WHERE router = ? AND at > ? ORDER BY id DESC LIMIT 200').all(session.need().router.id, Date.now() - d * 86_400_000) as { at: number; kind: string; data: string }[]).map((e) => ({ at: new Date(e.at).toISOString(), kind: e.kind, ...JSON.parse(e.data) })),
   line_quality: (d) => healthHistory(d * 24),
-  speed_tests: () => (db.prepare("SELECT data FROM runs WHERE kind = 'speed' ORDER BY id DESC LIMIT 30").all() as { data: string }[]).map((r) => JSON.parse(r.data)),
+  speed_tests: () => runs(session.need().router.id, 'speed', 30).map((r) => r.data),
   changes: () => history(session.need().router.id),
   usage: (d) => db.prepare("SELECT hour * 3600000 AS at, rx, tx FROM usage WHERE router = ? AND mac = '' AND hour > ? ORDER BY hour").all(session.need().router.id, Math.floor(Date.now() / 3_600_000) - d * 24),
 }

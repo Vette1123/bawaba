@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { toast } from 'sonner'
-import { Failure } from './components/bits.tsx'
+import { Failure, Loading } from './components/bits.tsx'
 import { Safe } from './components/safe.tsx'
 import { Shell } from './components/shell.tsx'
 import { APK, APP, DEMO, me, useGet, useLive, useStream, type AppState } from './lib/api.ts'
@@ -19,9 +19,12 @@ import { Mini } from './pages/mini.tsx'
 import { Router } from './pages/router.tsx'
 import { Settings } from './pages/settings.tsx'
 import { Sim } from './pages/sim.tsx'
-import { Tools } from './pages/tools.tsx'
-import { UsagePage } from './pages/usage.tsx'
 import { Wifi } from './pages/wifi.tsx'
+
+// These two draw charts, a third of all the code. The first screen does not wait for it, and it is there before anyone taps.
+const tools = () => import('./pages/tools.tsx'), usage = () => import('./pages/usage.tsx')
+const Tools = lazy(() => tools().then((m) => ({ default: m.Tools })))
+const UsagePage = lazy(() => usage().then((m) => ({ default: m.UsagePage })))
 
 const VIEWS = { home: Home, assistant: Assistant, devices: Devices, dns: Dns, wifi: Wifi, sim: Sim, usage: UsagePage, tools: Tools, router: Router, log: Log, settings: Settings, guide: Guide }
 
@@ -40,6 +43,7 @@ export function App() {
   const inside = !!s && !s.locked && !!s.active
   useEffect(() => { if (fresh && inside && s?.settings.onboarded) toast(t('here.new'), { id: 'fresh', duration: 12_000, action: { label: t('here.new.get'), onClick: () => { location.href = APK } } }) }, [fresh, inside, s?.settings.onboarded, t])
   useStream(inside)
+  useEffect(() => { if (inside) { const id = setTimeout(() => { void tools(); void usage() }, 1_500); return () => clearTimeout(id) } }, [inside])
   const snap = useLive('snapshot')
 
   useEffect(() => {
@@ -57,5 +61,5 @@ export function App() {
   if (!s.settings.onboarded) return <Onboarding state={s} />
   if (route === 'mini') return <Mini />
   const View = VIEWS[route]
-  return <Shell state={s} snapshot={snap ?? null} route={route}><Safe key={route}><View state={s} snapshot={snap ?? null} /></Safe></Shell>
+  return <Shell state={s} snapshot={snap ?? null} route={route}><Safe key={route}><Suspense fallback={<Loading rows={8} />}><View state={s} snapshot={snap ?? null} /></Suspense></Safe></Shell>
 }

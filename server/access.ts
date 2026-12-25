@@ -25,7 +25,7 @@ export const blocksFor = (router: string) => db.prepare('SELECT mac, reason, unt
 export const schedules = (router: string) => db.prepare('SELECT id, mac, days, start, stop, enabled FROM schedules WHERE router = ?').all(router) as unknown as Schedule[]
 /** The router itself is out of reach, so whatever comes next would fail too. */
 const gone = (e: unknown) => ['unreachable', 'expired', 'session_busy'].includes((e as RouterError | undefined)?.code ?? '')
-const nameOf = (mac: string) => session.snapshot?.devices.find((d) => d.mac === mac)?.name || macLabel(mac)
+export const nameOf = (mac: string) => session.snapshot?.devices.find((d) => d.mac === mac)?.name || macLabel(mac)
 
 /** `by` is the phone that asked, which must not cut itself off either. */
 export function protect(mac: string, by?: string) {

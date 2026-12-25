@@ -22,17 +22,25 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS events_at ON events (at);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS health (at INTEGER PRIMARY KEY, gw REAL, net REAL, loss REAL NOT NULL);
 `)
 
-if (!db.prepare("SELECT 1 FROM pragma_table_info('devices') WHERE name = 'grp'").get()) db.exec('ALTER TABLE devices ADD COLUMN grp TEXT')
+/** Adds a column that came later. `fill` runs once, on the rows written before it. */
+function column(table: string, name: string, fill = '') {
+  if (!db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} TEXT; ${fill}`)
+}
+column('devices', 'grp')
 // The router's hardware address tells two homes with the same model at the same address apart.
-if (!db.prepare("SELECT 1 FROM pragma_table_info('routers') WHERE name = 'mac'").get()) db.exec("ALTER TABLE routers ADD COLUMN mac TEXT; UPDATE routers SET mac = substr(pin, 5) WHERE pin LIKE 'mac:%'")
+column('routers', 'mac', "UPDATE routers SET mac = substr(pin, 5) WHERE pin LIKE 'mac:%'")
+// Two routers, two histories. Rows from before this belong to the router used last, which for nearly everyone is the only one.
+for (const t of ['runs', 'health']) column(t, 'router', `UPDATE ${t} SET router = (SELECT id FROM routers ORDER BY last_used DESC LIMIT 1)`)
 
 const KEEP_MS = 60 * 86_400_000
 export function prune(now = Date.now()) {
   db.prepare('DELETE FROM events WHERE at < ?').run(now - KEEP_MS)
   db.prepare('DELETE FROM usage WHERE hour < ?').run(Math.floor((now - KEEP_MS) / 3_600_000))
   db.prepare('DELETE FROM runs WHERE at < ?').run(now - KEEP_MS)
+  db.prepare('DELETE FROM health WHERE at < ?').run(now - KEEP_MS)
 }
 
 export const setting = {
@@ -44,6 +52,13 @@ export const setting = {
     db.prepare('INSERT INTO settings VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value)),
 }
 
-export function logEvent(router: string | null, kind: string, data: Record<string, unknown> = {}) {
-  db.prepare('INSERT INTO events (router, at, kind, data) VALUES (?, ?, ?, ?)').run(router, Date.now(), kind, JSON.stringify(data))
+export function logEvent(router: string | null, kind: string, data: Record<string, unknown> = {}, at = Date.now()) {
+  db.prepare('INSERT INTO events (router, at, kind, data) VALUES (?, ?, ?, ?)').run(router, at, kind, JSON.stringify(data))
 }
+
+/** One finished test. `router` is null when none is chosen, as in everything else that is kept. */
+export function saveRun(router: string | null, kind: 'dns' | 'speed', data: unknown, at = Date.now()) {
+  db.prepare('INSERT INTO runs (router, at, kind, data) VALUES (?, ?, ?, ?)').run(router, at, kind, JSON.stringify(data))
+}
+export const runs = <T>(router: string | null, kind: 'dns' | 'speed', limit = 1): { at: number; data: T }[] =>
+  (db.prepare('SELECT at, data FROM runs WHERE router IS ? AND kind = ? ORDER BY id DESC LIMIT ?').all(router, kind, limit) as { at: number; data: string }[]).map((r) => ({ at: r.at, data: JSON.parse(r.data) as T }))
