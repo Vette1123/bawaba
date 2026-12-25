@@ -1,4 +1,5 @@
 import { useTheme } from 'next-themes'
+import { toast } from 'sonner'
 import { Confirm, CopyButton, Page, Section, useAct } from '@/components/bits'
 import { PairPhones, ThisApp } from '@/components/phone'
 import type { ViewProps } from '@/components/shell'
@@ -23,14 +24,19 @@ function Snippet({ label, code }: { label: string; code: string }) {
   )
 }
 
-export function Settings({ state }: ViewProps) {
+export function Settings({ state, snapshot }: ViewProps) {
   const { t, lang, setLang, ago } = useI18n()
   const { theme, setTheme } = useTheme()
   const s = state.settings
   const save = useAct(async (x: Record<string, unknown>) => { await post('/settings', x); await refresh('/state') })
   const lock = useAct(async (on: boolean) => { await post('/settings/app-lock', { on }); await refresh('/state') })
   const lockNow = useAct(async () => { await post('/lock'); await refresh('/state') })
-  const signOut = useAct(async () => { await post('/disconnect'); await refresh('/state') })
+  const signOut = useAct(async () => {
+    const left = (await post<{ left?: string[] }>('/disconnect'))?.left ?? []
+    await refresh('/state')
+    const m = t('set.signout.left', { names: left.join(', ') })
+    if (left.length) toast.warning(m, { duration: m.length * 70 })
+  })
   const forget = useAct(async (id: string) => { await post('/forget', { id }); await refresh('/state') })
   const cli = `${s.root}/server/cli.ts`
 
@@ -88,7 +94,7 @@ export function Settings({ state }: ViewProps) {
             {state.routers.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3 py-3">
                 <span className="min-w-0"><span className="block break-words font-medium">{r.name ?? r.model}</span><span className="text-sm text-muted-foreground"><span className="ltr">{r.host}</span>, {ago(r.last_used)}</span></span>
-                <Confirm destructive title={t('set.forget.title', { name: r.name ?? r.model })} body={t('set.forget.body')} action={t('set.forget')} onConfirm={() => forget.mutate(r.id)}><Button variant="ghost" size="sm">{t('set.forget')}</Button></Confirm>
+                <Confirm destructive title={t('set.forget.title', { name: r.name ?? r.model })} body={t(r.id === state.active && !snapshot?.error ? 'set.forget.body' : 'set.forget.body.lost')} action={t('set.forget')} onConfirm={() => forget.mutate(r.id)}><Button variant="ghost" size="sm">{t('set.forget')}</Button></Confirm>
               </li>
             ))}
           </ul>

@@ -1,15 +1,16 @@
 import { ArrowDown, ArrowUp, PictureInPicture2 } from 'lucide-react'
-import { Facts, Failure, Loading, Rates, Section } from '@/components/bits'
+import { contact, Facts, Failure, Loading, Rates, Section, useAct } from '@/components/bits'
 import { DeviceName } from '@/components/device'
 import { FindingRow } from '@/components/finding'
 import { Gate } from '@/components/gate'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useGet, type AssistantState, type Health, type Snapshot, type Usage } from '@/lib/api'
+import { post, refresh, useGet, type AssistantState, type Health, type Snapshot, type Usage } from '@/lib/api'
 import { lineState, typicalMs } from '@/lib/gate'
 import { useI18n } from '@/lib/i18n'
 import { useTrail } from '@/lib/live'
+import { AWAY } from '@/lib/pwa'
 import { href } from '@/lib/route'
 import { useCheckup } from './assistant.tsx'
 import { useFloat } from './mini.tsx'
@@ -47,6 +48,7 @@ export function Home({ snapshot: s }: ViewProps) {
   const today = useToday()
   const checkup = useCheckup()
   const float = useFloat()
+  const signIn = useAct(async () => { await post('/disconnect'); await refresh('/state') })
   const report = assistant.data?.report
   const todo = report?.findings.filter((f) => f.level !== 'good') ?? []
   const online = s?.devices.filter((d) => d.online) ?? []
@@ -58,8 +60,11 @@ export function Home({ snapshot: s }: ViewProps) {
       <section>
         <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-[1.85rem]">{t(s?.error ? 'home.router_error' : `home.${state}`)}</h1>
+            <h1 className="text-[1.85rem]">{t(s?.error ? contact(s.error) : `home.${state}`)}</h1>
             <p className="mt-1 text-muted-foreground">{t('home.gate')}</p>
+            {s?.error && contact(s.error) === 'home.router_signin' && (AWAY
+              ? <p className="mt-3">{t('home.signin.away')}</p>
+              : <Button className="mt-3" disabled={signIn.isPending} onClick={() => signIn.mutate()}>{t('home.signin')}</Button>)}
           </div>
           {float && <Button variant="outline" className="max-sm:hidden" onClick={float}><PictureInPicture2 />{t('mini.float')}</Button>}
         </div>

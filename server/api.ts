@@ -51,7 +51,7 @@ export const api: Record<string, Handler> = {
     const id = text(a.id, 'Router'), go = () => session.connectSaved(id)
     return session.router && session.router.id !== id ? leave(go) : go()
   },
-  // Always signs out. `left` names whoever the router would not let go of; their record stays, so the next sign-in finishes it.
+  // Always signs out. `left` names whoever the router would not let go of. Their record stays, so Devices still shows it after the next sign-in.
   'POST /disconnect': () => leave(async (left) => { await session.disconnect(); return { left: left.map((d) => d.name) } }),
   'POST /forget': async (a) => {
     const id = text(a.id, 'Router')

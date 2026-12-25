@@ -1,6 +1,7 @@
 import { Activity, BookOpen, House, Menu, Router as RouterIcon, ScrollText, Settings2, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
+import { contact } from '@/components/bits'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { DEMO, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
@@ -98,8 +99,8 @@ function RouterLine({ snapshot }: { snapshot: Snapshot | null }) {
   if (!snapshot) return null
   return (
     <div className="border-t border-door-line px-6 py-4 text-sm">
-      <p className="truncate font-medium" title={snapshot.router.name ?? snapshot.router.model}>{snapshot.router.name ?? snapshot.router.model}</p>
-      <p className={cn(snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t('home.router_error') : t('app.updated', { time: ago(snapshot.at) })}</p>
+      <p dir="auto" className="truncate font-medium rtl:text-right" title={snapshot.router.name ?? snapshot.router.model}>{snapshot.router.name ?? snapshot.router.model}</p>
+      <p className={cn(snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(contact(snapshot.error)) : t('app.updated', { time: ago(snapshot.at) })}</p>
     </div>
   )
 }
@@ -117,7 +118,7 @@ export function Shell({ snapshot, route, children }: ViewProps & { route: Page; 
       </aside>
       <header className="sticky top-0 z-20 flex min-h-[calc(3.25rem+env(safe-area-inset-top))] items-center justify-between gap-4 bg-door px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] text-door-foreground [--ring:var(--door-brass)] lg:hidden">
         <Brand />
-        {snapshot && <span className={cn('min-w-0 truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t('home.router_error') : snapshot.router.name ?? t('app.updated', { time: ago(snapshot.at) })}</span>}
+        {snapshot && <span dir="auto" className={cn('min-w-0 truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(contact(snapshot.error) === 'home.router_busy' ? 'home.router_busy.short' : contact(snapshot.error)) : snapshot.router.name ?? t('app.updated', { time: ago(snapshot.at) })}</span>}
       </header>
       <div className="min-w-0">
         {DEMO && !BARE && (

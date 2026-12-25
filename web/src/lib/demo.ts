@@ -54,7 +54,7 @@ const snapshot = (): Snapshot => {
     info: { vendor: 'Huawei', model: 'DN8245V-56', firmware: 'V5R021 (demo)', serial: 'DEMO0000', uptimeSec: WORST ? 40_000_000 : 11 * 86_400 + 18_000, cpuPct: 12, memPct: WORST ? 99 : 58, temperatureC: WORST ? 88 : 47 },
     devices, line: { kind: 'dsl', up: true, mode: 'VDSL2', downKbps: WORST ? 999_999 : 70_400, upKbps: 7_900, snrDownDb: WORST ? 2.1 : 9.4, snrUpDb: 8.2, attenuationDownDb: 14.5, crcDown: 12 },
     wan: { connected: true, type: 'PPPoE', ip: '203.0.113.24', rxBps: wave * 1e6 * (WORST ? 60 : 1), txBps: (1.4 + 1.1 * noise(n + 50)) * 1e6 },
-    ...(WORST ? { error: { code: 'unreachable', message: 'The router did not answer.' } } : {}),
+    ...(WORST ? { error: { code: q.get('error') ?? 'unreachable', message: 'The router did not answer.' } } : {}),
   }
 }
 
@@ -174,7 +174,7 @@ const routes: Record<string, (b: Body, p: URLSearchParams) => unknown> = {
   'POST /connect': () => { throw new ApiError('bad_credentials', '', { attemptsLeft: 2 }) },
   'POST /connect-saved': () => { app.active = 'demo' },
   'POST /unlock': () => { app.locked = false },
-  'POST /disconnect': () => { app.active = null },
+  'POST /disconnect': () => { app.active = null; return { left: WORST ? devices.slice(0, 3).map((d) => d.name) : [] } },
   'POST /call': async (b) => { await wait(350); const f = calls[b.method as string]; if (f && /^(set|add|remove)/.test(b.method)) log(b.method, { ...(b.args as object) }); return f?.((b.args ?? {}) as Body) ?? { ok: true } },
   'POST /device/block': (b) => { log(b.on ? 'blocked' : 'unblocked', { name: nameOf(b.mac) }); edit(b.mac, { blocked: !!b.on, blockedBy: b.on ? ['manual'] : [], pausedUntil: null }) },
   'POST /device/pause': (b) => { log('paused', { name: nameOf(b.mac), minutes: b.minutes }); edit(b.mac, { blocked: true, blockedBy: ['pause'], pausedUntil: Date.now() + Number(b.minutes) * MIN }) },

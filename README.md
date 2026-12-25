@@ -114,7 +114,9 @@ node server/cli.ts report
 - The app answers only to your Mac and to phones you paired.
 - It remembers the router's certificate and stops if a different one shows up.
 - It never cuts off the Mac it runs on.
-- Pauses, daily limits, schedules and approval of new devices need Bawaba to be running.
+- Signing in, checkups and live readings only read. Bawaba writes to the router when you press something, or if you let the assistant fix things by itself. A test signs in to a stand-in router, leaves the app running, and fails on a single write.
+- On the DN8245V and its siblings, Bawaba reads the router's own filter before it blocks or limits a device, and refuses when the change would cut off or slow anyone else.
+- Pauses, daily limits, schedules and approval of new devices need Bawaba to be running and the Mac awake. Quitting ends any pause that is still running; a schedule already in force stays until you open Bawaba again.
 
 ## Development
 

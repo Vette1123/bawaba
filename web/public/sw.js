@@ -14,7 +14,9 @@ self.addEventListener('fetch', (e) => {
   if (request.mode === 'navigate') {
     // Fresh page when the Mac answers in time, the stored one when it does not.
     const late = new Promise((_, no) => setTimeout(no, 3000))
-    e.respondWith(Promise.race([fetch(request), late]).then((r) => keep('./', r)).catch(() => caches.match('./').then((hit) => hit || fetch(request))))
+    // Asked for by address: passing the navigation itself on carries the site the link was on, and Bawaba refuses other sites.
+    const page = () => fetch(request.url, { credentials: 'same-origin' })
+    e.respondWith(Promise.race([page(), late]).then((r) => (r.ok ? keep('./', r) : Promise.reject(r))).catch(() => caches.match('./').then((hit) => hit || page())))
   } else if (url.pathname.includes('/assets/')) {
     e.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((r) => keep(request, r))))
   }

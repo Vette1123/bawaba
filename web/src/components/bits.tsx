@@ -8,14 +8,19 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { ApiError } from '@/lib/api'
 import { useI18n, type I18n } from '@/lib/i18n'
+import type { Params } from '@/lib/say'
 import { AWAY } from '@/lib/pwa'
 
 export const errorText = (e: unknown, { t, has }: Pick<I18n, 't' | 'has'>) => {
-  const { code, message } = e as ApiError
+  const { code, message, detail } = e as ApiError
   if (code === 'app_down') return t(AWAY ? 'app.unreachable' : 'app.offline')
-  const key = `error.${code}`
-  return has(key) ? t(key) : message
+  const why = `error.${code}.${detail?.why}`, key = `error.${code}`
+  return has(why) ? t(why, detail as Params) : has(key) ? t(key, detail as Params) : message
 }
+
+/** What the lost contact really means: someone else's turn, a sign-in that ended, or a router that is not there. */
+export const contact = (e: { code: string }) =>
+  e.code === 'session_busy' ? 'home.router_busy' : ['bad_credentials', 'expired', 'locked'].includes(e.code) ? 'home.router_signin' : 'home.router_error'
 
 /** Runs one change, tells the user how it went, and keeps the button busy meanwhile. */
 export function useAct<A = void, R = unknown>(fn: (a: A) => Promise<R>, done?: string | ((a: A, r: R) => string | undefined)) {
@@ -23,7 +28,8 @@ export function useAct<A = void, R = unknown>(fn: (a: A) => Promise<R>, done?: s
   return useMutation<R, Error, A>({
     mutationFn: fn,
     onSuccess: (r, a) => { const m = typeof done === 'function' ? done(a, r) : done; if (m) toast.success(m) },
-    onError: (e) => toast.error(errorText(e, i)),
+    // A refusal explains itself in a sentence or three, so it stays long enough to read.
+    onError: (e) => { const m = errorText(e, i); toast.error(m, { duration: Math.max(4000, m.length * 70) }) },
   })
 }
 

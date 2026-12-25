@@ -198,7 +198,7 @@ export function Locked() {
 export function Onboarding({ state }: { state: AppState }) {
   const { t, clock } = useI18n()
   const [goal, setGoal] = useState<DnsGoal>(state.settings.goal)
-  const [auto, setAuto] = useState(true)
+  const [auto, setAuto] = useState(state.settings.autopilot.on)
   const { quietStart, quietEnd } = state.settings.autopilot
   const start = useAct(async () => {
     await post('/settings', { goal, autopilot: { on: auto }, onboarded: true })

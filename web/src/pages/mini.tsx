@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { cn } from 'cn'
+import { contact } from '@/components/bits'
 import { Mark } from '@/components/mark'
 import { queryClient, useCall, useGet, useLive, type Health, type WifiNetwork } from '@/lib/api'
 import { lineState } from '@/lib/gate'
@@ -19,7 +20,7 @@ export function Mini() {
     <main className="flex min-h-dvh flex-col gap-3 bg-door p-4 text-door-foreground">
       <header className="flex items-center gap-3">
         <Mark className={cn('size-6 shrink-0', state === 'down' || s?.error ? 'text-door-bad' : 'text-door-brass')} />
-        <div className="min-w-0"><p className="truncate font-semibold">{wifi.data?.find((w) => w.enabled)?.ssid ?? s?.router.model ?? 'Bawaba'}</p><p className="truncate text-sm text-door-muted">{t(s?.error ? 'home.router_error' : `home.${state}`)}</p></div>
+        <div className="min-w-0"><p className="truncate font-semibold">{wifi.data?.find((w) => w.enabled)?.ssid ?? s?.router.model ?? 'Bawaba'}</p><p className="truncate text-sm text-door-muted">{t(s?.error ? contact(s.error) : `home.${state}`)}</p></div>
       </header>
       <div className="dark text-foreground"><LiveSpeed snapshot={s} /></div>
       <p className="flex justify-between gap-4 text-sm">
