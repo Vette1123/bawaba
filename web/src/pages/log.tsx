@@ -43,12 +43,15 @@ export function Log() {
               <h2 className="mb-1">{date(list[0]!.at, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
               <ol className="divide-y border-y">
                 {list.map((e) => {
-                  const data = { ...e.data, name: e.data.name || (e.data.mac && macLabel(String(e.data.mac))) || t('dev.unnamed'), ...(has(`ai.${e.data.tool}`) ? { tool: t(`ai.${e.data.tool}` as Key) } : {}) }
+                  const mac = e.data.mac && macLabel(String(e.data.mac))
+                  // Lines written before the log kept a name still read well.
+                  const key = !e.data.name && !mac && has(`e.${e.kind}.any`) ? `e.${e.kind}.any` : `e.${e.kind}`
+                  const data = { ...e.data, name: e.data.name || mac || t('dev.unnamed'), was: e.data.was || mac, ...(has(`ai.${e.data.tool}`) ? { tool: t(`ai.${e.data.tool}` as Key) } : {}) }
                   return (
                     <li key={e.id} className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-3 py-2.5">
                       <time dateTime={new Date(e.at).toISOString()} className="text-muted-foreground">{date(e.at, { hour: 'numeric', minute: '2-digit' })}</time>
                       <span className={cn('break-words', e.kind === 'internet_down' && 'text-bad')}>
-                        {has(`e.${e.kind}`) ? t(`e.${e.kind}` as Key, data) : e.kind}
+                        {has(key) ? t(key as Key, data) : e.kind}
                         {(e.data.by === 'assistant' || e.data.by === 'ai') && <span className="text-muted-foreground"> {t(`as.by.${e.data.by}`)}</span>}
                       </span>
                     </li>

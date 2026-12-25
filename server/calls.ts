@@ -105,10 +105,13 @@ export async function call(method: string, args: Args = {}, by: By = 'user'): Pr
   const run = Object.hasOwn(calls, method) ? calls[method as keyof typeof calls] : undefined
   const { driver, router } = session.need()
   if (!run || !(session.capabilities as string[]).includes(method)) throw new RouterError('unsupported', 'This router does not offer that.')
+  // The log names the network as it was. Asked before the change, because the change may be to its name.
+  const network = method === 'setWifi' ? (await session.turn(() => driver.wifi!()).catch(() => [])).find((n) => n.id === args.id)?.ssid : undefined
+  const device = method === 'setLimit' ? session.snapshot?.devices.find((d) => d.mac === normMac(String(args.mac)))?.name : undefined
   const out = await session.turn(() => run(driver, args))
   if (method === 'changePassword') await keepLogin(router.id, String(args.newPassword).trim())
   if (!READS.has(method)) {
-    logEvent(router.id, method, { ...Object.fromEntries(Object.entries({ ...args, ...(args.patch as Args) }).filter(([k]) => !/password|patch|username/i.test(k))), by })
+    logEvent(router.id, method, { ...optional({ name: network ?? device }, 'name', String), ...Object.fromEntries(Object.entries({ ...args, ...(args.patch as Args) }).filter(([k]) => !/password|patch|username/i.test(k))), by })
     wake()
   }
   return out ?? { ok: true }

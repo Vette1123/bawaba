@@ -1,4 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
+import { cn } from 'cn'
 import { ArrowLeft, ChevronRight, Eye, Fingerprint, LoaderCircle, Plus, Router, Wifi } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { errorText, useAct } from '@/components/bits'
@@ -14,7 +15,7 @@ import { Switch } from '@/components/ui/switch'
 import { APP, DEMO, post, refresh, useGet, useLive, type ApiError, type AppState, type Phone } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { installed, IOS, phoneName } from '@/lib/pwa'
-import { go, href } from '@/lib/route'
+import { go, href, openDetail, useDetail } from '@/lib/route'
 import { QuietHours } from './assistant.tsx'
 import { DnsWants } from './dns.tsx'
 
@@ -23,6 +24,8 @@ function Portal({ children }: { children: ReactNode }) {
   const { lang, setLang } = useI18n()
   return (
     <div className="grid min-h-dvh grid-rows-[auto_1fr] bg-door pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-door-foreground">
+      {/* In the app the page runs up behind Android's clock. */}
+      <div className="fixed inset-x-0 top-0 z-20 h-[env(safe-area-inset-top)] bg-door" aria-hidden />
       <header className="flex items-center justify-between [--ring:var(--door-brass)] px-5 py-4 sm:px-8">
         <span className="flex items-center gap-3 text-lg font-semibold"><Mark className="size-7 text-door-brass" />{lang === 'ar' ? 'بوابة' : 'Bawaba'}</span>
         <Button variant="ghost" size="sm" className="hover:bg-door-active hover:text-door-foreground" lang={lang === 'ar' ? 'en' : 'ar'} onClick={() => setLang(lang === 'ar' ? 'en' : 'ar')}>{lang === 'ar' ? 'English' : 'العربية'}</Button>
@@ -55,7 +58,11 @@ export function Connect({ state }: { state: AppState }) {
   const [found, setFound] = useState<Found | undefined>()
   const [unreachable, setUnreachable] = useState(false)
   // Someone with a saved router here wants that one. The form is for a new one, or for a password that changed.
-  const [form, setForm] = useState(!here)
+  // Opened over the list, it is in the address, so the phone's back button closes it.
+  const [first] = useState(!here)
+  const adding = useDetail() === 'new', form = first || adding
+  const open = () => { if (!form) openDetail('connect', 'new') }
+  const section = useRef<HTMLElement>(null)
   // In the app the router is found and nearly always says "admin", so a first sign-in is one password. The rest is a tap away.
   const [more, setMore] = useState(!APP)
   const pw = useRef<HTMLInputElement>(null)
@@ -74,13 +81,19 @@ export function Connect({ state }: { state: AppState }) {
   const retry = state.routers.find((r) => r.id === picked && r.host === host && r.saved && r.refused)
   const fill = (r: Saved) => {
     setPicked(r.id)
-    setTyped(r.host); setUsername(r.username ?? 'admin'); setName(r.name ?? ''); setPassword(''); setForm(true)
+    setTyped(r.host); setUsername(r.username ?? 'admin'); setName(r.name ?? ''); setPassword(''); open()
     setTimeout(() => pw.current?.focus(), 0)
   }
+  // After the page's own jump to the top, which comes with the new address.
+  useEffect(() => {
+    if (!adding) return
+    const id = setTimeout(() => { section.current?.scrollIntoView({ block: 'start' }); if (picked) pw.current?.focus() }, 0)
+    return () => clearTimeout(id)
+  }, [adding, picked])
   const signIn = useMutation<void, ApiError, Saved | 'form' | 'watch' | 'again'>({
     mutationFn: async (to) => {
       await (to === 'form' ? post('/connect', { host, username, password, remember, name }) : to === 'watch' ? post('/connect', { host, name, watch: true }) : post('/connect-saved', to === 'again' ? { id: retry?.id, again: true } : { id: to.id }))
-      if (location.hash === href('connect')) go('home')
+      if (location.hash.startsWith(href('connect'))) go('home')
       await refresh('/')
     },
     onError: (e, to) => { if (typeof to === 'object' && e.code === 'bad_credentials') { fill(to); void refresh('/state') } },
@@ -152,12 +165,12 @@ export function Connect({ state }: { state: AppState }) {
               )
             })}
           </ul>
-          {!form && <Button variant="outline" size="lg" className="mt-5 h-11 w-full" onClick={() => setForm(true)}><Plus aria-hidden />{t('routers.add')}</Button>}
+          {!form && <Button variant="outline" size="lg" className="mt-5 h-11 w-full" onClick={open}><Plus aria-hidden />{t('routers.add')}</Button>}
         </section>
       )}
 
       {form && (
-        <section className={state.routers.length > 0 ? 'mt-8' : undefined}>
+        <section ref={section} className={cn('scroll-mt-[calc(env(safe-area-inset-top)+1rem)]', state.routers.length > 0 && 'mt-8')}>
           {state.routers.length > 0 ? <h2>{t('routers.add')}</h2> : <h1>{t('connect.title')}</h1>}
           <p className="mt-1.5 min-h-12 text-muted-foreground" role="status">
             {found === undefined ? t('connect.searching') : found?.family === 'any' ? t('connect.unknown', { host }) : found ? t('connect.found', { model: found.model, host }) : t('connect.nothing', { host })}
@@ -176,6 +189,8 @@ export function Connect({ state }: { state: AppState }) {
               </div>}
               {!watchOnly && (
                 <>
+                  {/* Above the field, where a phone's keyboard cannot cover it. */}
+                  {err && !tile && tried !== 'watch' && <FieldError id="pw-error" className="-mb-3">{why}</FieldError>}
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                     {more && <Field>
                       <FieldLabel htmlFor="user">{t('connect.username')}</FieldLabel>
@@ -184,12 +199,12 @@ export function Connect({ state }: { state: AppState }) {
                     <Field data-invalid={(!!err && !tile) || undefined}>
                       <FieldLabel htmlFor="pw">{t('connect.password')}</FieldLabel>
                       <InputGroup>
-                        <InputGroupInput ref={pw} id="pw" dir="ltr" type={show ? 'text' : 'password'} autoComplete="current-password" aria-invalid={(!!err && !tile) || undefined} aria-describedby="pw-hint" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        <InputGroupInput ref={pw} id="pw" dir="ltr" type={show ? 'text' : 'password'} autoComplete="current-password" aria-invalid={(!!err && !tile) || undefined} aria-describedby={err && !tile ? 'pw-error pw-hint' : 'pw-hint'} value={password} onChange={(e) => setPassword(e.target.value)} />
                         <InputGroupAddon align="inline-end"><InputGroupButton onClick={() => setShow(!show)}>{t(show ? 'hide' : 'show')}</InputGroupButton></InputGroupAddon>
                       </InputGroup>
                     </Field>
                   </div>
-                  <div className="-mt-3">{err && !tile && tried !== 'watch' ? <FieldError id="pw-hint">{why}</FieldError> : <FieldDescription id="pw-hint">{t('connect.password.hint')}</FieldDescription>}</div>
+                  <FieldDescription id="pw-hint" className="-mt-3">{t('connect.password.hint')}</FieldDescription>
                   {!more && <Button type="button" variant="ghost" size="sm" className="-ms-3 -mt-3 min-h-11 self-start" onClick={() => { setMore(true); setTimeout(() => document.getElementById('user')?.focus(), 0) }}>{t('connect.more')}</Button>}
                   {retry && (
                     <div className="border-y py-4 text-sm">

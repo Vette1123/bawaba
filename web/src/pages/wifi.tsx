@@ -99,7 +99,7 @@ function Network({ network: n, canSet }: { network: WifiNetwork; canSet: boolean
       </FieldGroup>
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t pt-4">
         {canSet && (
-          <Confirm title={t('save')} body={t('wifi.save.warn')} action={t('save')} onConfirm={() => save.mutate()}>
+          <Confirm title={t('wifi.save.title', { ssid: n.ssid })} body={t('wifi.save.warn')} action={t('save')} onConfirm={() => save.mutate()}>
             <Button disabled={!dirty || save.isPending || !passwordOk || !f.ssid}>{save.isPending && <LoaderCircle className="animate-spin" />}{t('save')}</Button>
           </Confirm>
         )}

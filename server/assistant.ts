@@ -1,5 +1,5 @@
 import { call, type By } from './calls.ts'
-import { db, setting } from './db.ts'
+import { db, runs, saveRun, setting } from './db.ts'
 import type { DnsFilter } from './dns-filters.ts'
 import { diagnose, healthScore, mayApply, type Action, type Autopilot, type Context, type Finding } from './diagnose.ts'
 import { RouterError, type LanSettings, type WifiNetwork } from './drivers/types.ts'
@@ -36,13 +36,10 @@ export async function benchmarkDns(onResult: (r: DnsResult, done: number, total:
   const host = session.router?.host
   const custom = setting.get<{ name: string; ips: string[] }[]>('customDns', []).map((c, i) => ({ id: `custom-${i}`, ...c }))
   const res = await benchmark([...(host ? [{ id: 'router', name: 'Router automatic', ips: [host] }] : []), ...custom], onResult)
-  db.prepare('INSERT INTO runs (at, kind, data) VALUES (?, ?, ?)').run(Date.now(), 'dns', JSON.stringify(res))
+  saveRun(session.router?.id ?? null, 'dns', res)
   return res
 }
-export const lastRun = <T>(kind: string): { at: number; data: T } | null => {
-  const r = db.prepare('SELECT at, data FROM runs WHERE kind = ? ORDER BY id DESC LIMIT 1').get(kind) as { at: number; data: string } | undefined
-  return r ? { at: r.at, data: JSON.parse(r.data) as T } : null
-}
+export const lastRun = <T>(kind: 'dns' | 'speed') => runs<T>(session.router?.id ?? null, kind)[0] ?? null
 
 /** Full checkup. Steps are announced as they run; one failing probe never sinks the rest. */
 export function checkup(): Promise<Report> {
@@ -68,7 +65,7 @@ async function run(): Promise<Report> {
   const speed = lastRun<SpeedResult>('speed')
   const s = session.snapshot
   if (!s || s.router.id !== router.id) throw new RouterError('expired', 'Signed out during the checkup.')
-  const outages = (db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'internet_up' AND at > ?").get(Date.now() - 86_400_000) as { n: number }).n
+  const outages = (db.prepare("SELECT count(*) AS n FROM events WHERE router = ? AND kind = 'internet_up' AND at > ?").get(router.id, Date.now() - 86_400_000) as { n: number }).n
   const hidden = dismissed()
   const findings = diagnose({
     dnsFilters: dnsFilters(), capabilities: session.capabilities, snapshot: s, wifi: wifi || undefined, lan: lan || undefined, toggles: toggles || undefined,

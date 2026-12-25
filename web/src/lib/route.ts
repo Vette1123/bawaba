@@ -13,11 +13,12 @@ const listen = (cb: () => void) => {
   addEventListener('hashchange', cb)
   return () => removeEventListener('hashchange', cb)
 }
-export const useRoute = () => useSyncExternalStore(listen, read)
+export const useRoute = () => useSyncExternalStore(listen, read, read)
 export const href = (p: Route) => `#/${p}`
 export const go = (p: Route) => { location.hash = href(p) }
 /** What is open on top of a page, as in `#/devices/AA:BB`. In the address, so the phone's back gesture closes it. */
-export const useDetail = () => useSyncExternalStore(listen, () => parts()[1] || null)
+const detail = () => parts()[1] || null
+export const useDetail = () => useSyncExternalStore(listen, detail, detail)
 let pushed = false
-export const openDetail = (p: Page, id: string) => { pushed = true; location.hash = `${href(p)}/${id}` }
-export const closeDetail = (p: Page) => { if (pushed) history.back(); else location.replace(href(p)); pushed = false }
+export const openDetail = (p: Route, id: string) => { pushed = true; location.hash = `${href(p)}/${id}` }
+export const closeDetail = (p: Route) => { if (pushed) history.back(); else location.replace(href(p)); pushed = false }

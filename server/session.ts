@@ -158,7 +158,7 @@ class Session {
     // Watched without a password until now: its names and history carry on under the real entry.
     const watched = creds && mac ? routerRow(`any@${host}#${mac}`) : undefined
     if (watched) {
-      for (const t of ['devices', 'usage', 'events']) {
+      for (const t of ['devices', 'usage', 'events', 'runs', 'health']) {
         db.prepare(`UPDATE OR IGNORE ${t} SET router = ? WHERE router = ?`).run(id, watched.id)
         db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(watched.id) // what the real entry already has
       }
@@ -209,7 +209,7 @@ class Session {
   async forget(id: string) {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
-    for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
+    for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
     for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }

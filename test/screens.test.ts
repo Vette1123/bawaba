@@ -32,3 +32,24 @@ test('the settings page links to the privacy policy', async () => {
   const { Policy } = await load('pages/settings.tsx')
   assert.match(draw(h(Policy)), /href="https:\/\/bawaba\.mohamedgado\.com\/privacy\/"[^>]*>Privacy policy</)
 })
+
+test('the event log names the device and the network, also in lines from before it kept them', async () => {
+  const { Log } = await load('pages/log.tsx')
+  const at = new Date(2026, 0, 1, 17, 30).getTime(), mac = 'AA:BB:CC:DD:EE:02'
+  queryClient.setQueryData(['/events?limit=500'], [
+    { id: 5, at, kind: 'renamed', data: { mac, was: 'Hisense', name: 'Living room' } }, { id: 4, at, kind: 'setLimit', data: { mac, name: 'Living room', by: 'user' } },
+    { id: 3, at, kind: 'setWifi', data: { id: '1', name: 'Home1', by: 'user' } }, { id: 2, at, kind: 'setWifi', data: { id: '1', by: 'user' } }, { id: 1, at, kind: 'renamed', data: { mac, name: 'TV' } },
+  ])
+  const html = draw(h(Log))
+  for (const line of ['Hisense is now called Living room', 'Speed limit of Living room changed', 'Settings of the Wi-Fi Home1 changed', 'Wi-Fi settings changed', `${mac} is now called TV`, '5:30 pm']) assert.ok(html.includes(line), line)
+  assert.doesNotMatch(html, /Unnamed|undefined/)
+})
+
+test('the form for another router is in the address, so the back button can close it', async () => {
+  const { Connect } = await load('pages/connect.tsx')
+  const state = { active: null, gateway: '192.168.1.1', auto: null, settings: {}, routers: [{ id: 'r', host: '192.168.1.1', family: 'zte', model: 'H188A', name: null, username: 'admin', here: true, saved: true, last_used: Date.now() }] }
+  const at = (hash: string) => { location.hash = hash; return draw(h(Connect, { state })) }
+  assert.doesNotMatch(at('#/home'), /id="pw"/)
+  assert.match(at('#/connect/new'), /id="pw"/)
+  location.hash = ''
+})
