@@ -83,7 +83,7 @@ export function whoIs(req: IncomingMessage): Caller | null {
   const p = token && (db.prepare('SELECT id, mac, last_seen FROM phones WHERE hash = ?').get(sha(token)) as Phone | undefined)
   if (!p) return null
   const ip = localIp(req)
-  const mac = session.snapshot?.devices.find((d) => d.ip && d.ip === ip && !d.isSelf)?.mac ?? p.mac
+  const mac = session.snapshot?.devices.find((d) => d.online && d.ip === ip && !d.isSelf)?.mac ?? p.mac
   if (mac !== p.mac || Date.now() - p.last_seen > 60_000) {
     db.prepare('UPDATE phones SET mac = ?, last_seen = ? WHERE id = ?').run(mac, Date.now(), p.id)
     syncMacs()

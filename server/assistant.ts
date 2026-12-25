@@ -1,6 +1,7 @@
 import { call, type By } from './calls.ts'
 import { db, setting } from './db.ts'
-import { diagnose, healthScore, mayApply, type Action, type Autopilot, type Context, type DnsGoal, type Finding } from './diagnose.ts'
+import type { DnsFilter } from './dns-filters.ts'
+import { diagnose, healthScore, mayApply, type Action, type Autopilot, type Context, type Finding } from './diagnose.ts'
 import { RouterError, type LanSettings, type WifiNetwork } from './drivers/types.ts'
 import { emit, everyPoll, session } from './session.ts'
 import { notify } from './notify.ts'
@@ -12,7 +13,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY, router TEXT
   data TEXT NOT NULL, undo TEXT, result TEXT NOT NULL)`)
 
 export const autopilot = (): Autopilot => ({ on: false, dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6, ...setting.get<Partial<Autopilot>>('autopilot', {}) })
-export const goal = () => setting.get<DnsGoal>('dnsGoal', 'fast')
+/** Bawaba 1.0 asked for a single goal; that choice still counts. */
+const OLD_GOAL: Record<string, DnsFilter[]> = { secure: ['malware'], family: ['adult'], adblock: ['ads'] }
+export const dnsFilters = () => setting.get<DnsFilter[]>('dnsFilters', OLD_GOAL[setting.get('dnsGoal', '')] ?? [])
 
 export interface Report { at: number; score: number; findings: Finding[]; dns?: DnsResult[] }
 let report: Report | null = null
@@ -68,7 +71,7 @@ async function run(): Promise<Report> {
   const outages = (db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'internet_up' AND at > ?").get(Date.now() - 86_400_000) as { n: number }).n
   const hidden = dismissed()
   const findings = diagnose({
-    goal: goal(), capabilities: session.capabilities, snapshot: s, wifi: wifi || undefined, lan: lan || undefined, toggles: toggles || undefined,
+    dnsFilters: dnsFilters(), capabilities: session.capabilities, snapshot: s, wifi: wifi || undefined, lan: lan || undefined, toggles: toggles || undefined,
     signal, neighbors, dns, dnsIntercepted, check, mtu, cgnat: behindCgnat(s.wan?.ip, pub?.ip), outages24h: outages,
     speed: speed && Date.now() - speed.at < 86_400_000 ? speed.data : null,
   } satisfies Context).filter((f) => !hidden.has(f.key))

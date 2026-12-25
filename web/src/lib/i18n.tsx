@@ -39,8 +39,10 @@ function make(lang: Lang) {
   const mbps = (bps: number) => `${num(bps / 1e6, bps < 10e6 ? 1 : 0)} ${mbpsUnit}`
   const ms = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `${num(n)} ${i ? 'م.ث' : 'ms'}`)
   const date = (at: number, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, o).format(at)
-  const clock = (min: number) => date(new Date(2026, 0, 1, Math.floor(min / 60), min % 60).getTime(), { hour: 'numeric', minute: '2-digit' })
-  return { lang, dir: (i ? 'rtl' : 'ltr') as 'rtl' | 'ltr', t, has, num, unit, duration, ago, bytes, mbps, mbpsUnit, ms, date, clock }
+  const clock = (min: number) => date(new Date(2026, 0, 1, Math.floor(min / 60), min % 60).getTime(), { hour: 'numeric', minute: '2-digit', hour12: true })
+  /** Names in a row. Each keeps its own direction, so an English name does not scramble an Arabic sentence. */
+  const list = (xs: string[]) => xs.map((x) => `\u2068${x}\u2069`).join(i ? '، ' : ', ')
+  return { lang, dir: (i ? 'rtl' : 'ltr') as 'rtl' | 'ltr', t, has, num, unit, duration, ago, bytes, mbps, mbpsUnit, ms, date, clock, list }
 }
 export type I18n = ReturnType<typeof make>
 

@@ -13,7 +13,9 @@ const { call } = await import('../server/calls.ts')
 const { db, setting } = await import('../server/db.ts')
 const { api } = await import('../server/api.ts')
 const { RouterError } = await import('../server/drivers/types.ts')
-const { pinFor, runJobs, session } = await import('../server/session.ts')
+const { findSelf, pinFor, runJobs, selfMacs, session } = await import('../server/session.ts')
+const { autoSignIn } = await import('../server/autosign.ts')
+const { dnsFilters } = await import('../server/assistant.ts')
 const post = (path: string, body = {}) => (api[`POST ${path}`] as (a: object, who: object) => Promise<unknown>)(body, {})
 const more = (...ends: string[]) => ends.map((x) => ({ mac: `AA:BB:CC:DD:EE:${x}`, ip: `192.168.1.1${x}`, port: 'SSID5', online: true, name: `d${x}` }))
 
@@ -263,4 +265,98 @@ test('a router known by its hardware address keeps that check when it learns HTT
   assert.equal(pinFor('mac:1', true, 'mac:1'), undefined) // the certificate takes over
   assert.equal(pinFor('AB:CD', true, null), 'AB:CD')
   for (const [pin, secure, hardware] of [['mac:1', true, 'mac:2'], ['mac:1', false, null], ['AB:CD', false, 'mac:1']] as const) assert.throws(() => pinFor(pin, secure, hardware), { code: 'cert_changed' })
+})
+
+test('this Mac is found in the list even when macOS hides its hardware address', () => {
+  const row = (mac: string, ip: string, online = true) => ({ mac, ip, online })
+  const me = row('36:00:00:00:00:D7', '192.168.1.53'), old = row('42:00:00:00:00:C8', '192.168.1.53', false), other = row(TV, '192.168.1.8')
+  const ips = new Set(['192.168.1.53'])
+  assert.deepEqual([...findSelf([old, me, other], new Set([me.mac]), ips)], [me.mac])
+  // Someone who used this address before is still listed, but offline.
+  assert.deepEqual([...findSelf([old, me, other], new Set(), ips)], [me.mac])
+  assert.ok(!selfMacs().has('02:00:00:00:00:00'))
+  assert.ok(selfMacs().size > 0)
+})
+
+test('the choice made in the first version still counts', () => {
+  setting.set('dnsGoal', 'family')
+  assert.deepEqual(dnsFilters(), ['adult'])
+  void post('/settings', { dnsFilters: ['ads', 'malware'] })
+  assert.deepEqual(dnsFilters(), ['malware', 'ads'])
+  assert.throws(() => post('/settings', { dnsFilters: ['everything'] }), { code: 'invalid' })
+  db.exec('DELETE FROM settings')
+})
+
+/** A Mac that moves between networks, and two saved routers. */
+function wander() {
+  const w = {
+    ip: '192.168.1.1' as string | null, mac: 'home' as string | null, time: 0, cur: null as { id: string; gone: boolean } | null, out: false, tried: [] as string[],
+    fail: null as InstanceType<typeof RouterError> | null, saved: [{ id: 'office', host: '192.168.8.1' }, { id: 'home', host: '192.168.1.1' }],
+  }
+  const auto = autoSignIn({
+    here: async () => ({ ip: w.ip, mac: w.mac }), saved: () => w.saved, current: () => w.cur, signedOut: () => w.out, now: () => w.time,
+    signIn: async (id) => { w.tried.push(id); if (w.fail) throw w.fail; w.cur = { id, gone: false } },
+  })
+  return { w, auto }
+}
+
+test('a double tap shares one sign-in, but another router or password is never answered with its result', async () => {
+  // Nothing answers on this address, so every real attempt fails with an error of its own.
+  const go = (host: string, password: string) => session.connect(host, { username: 'admin', password }, false).catch((e: unknown) => e)
+  const [first, again, otherPassword, otherRouter] = await Promise.all([go('127.0.0.1', 'a'), go('127.0.0.1', 'a'), go('127.0.0.1', 'b'), go('localhost', 'a')])
+  assert.ok(first instanceof RouterError)
+  assert.equal(first, again)
+  assert.equal(new Set([first, otherPassword, otherRouter]).size, 3)
+})
+
+test('signs in to the saved router this Mac is on, not the last one used', async () => {
+  const { w, auto } = wander()
+  await auto.tick(); await auto.tick()
+  assert.deepEqual(w.tried, ['home'])
+  assert.equal(auto.status(), null)
+  // At the office the home router no longer answers.
+  w.cur = { id: 'home', gone: true }; w.ip = '192.168.8.1'; w.mac = 'office'
+  await auto.tick()
+  assert.deepEqual(w.tried, ['home', 'office'])
+})
+
+test('a router that restarts does not send Bawaba to another one', async () => {
+  const { w, auto } = wander()
+  w.cur = { id: 'office', gone: false }
+  await auto.tick() // signed in by hand to a second router while going through the first
+  w.cur.gone = true
+  await auto.tick()
+  assert.deepEqual(w.tried, [])
+})
+
+test('signing out means staying out', async () => {
+  const { w, auto } = wander()
+  w.out = true
+  await auto.tick()
+  w.ip = '192.168.8.1'; w.mac = 'office'
+  await auto.tick()
+  assert.deepEqual(w.tried, [])
+})
+
+test('a busy router is tried again after two minutes, and a refused password is never repeated', async () => {
+  const { w, auto } = wander()
+  w.fail = new RouterError('session_busy', 'busy')
+  await auto.tick(); w.time += 60_000; await auto.tick()
+  assert.deepEqual([w.tried.length, auto.status()], [1, { id: 'home', trying: false, code: 'session_busy' }])
+  w.time += 61_000; await auto.tick()
+  assert.equal(w.tried.length, 2)
+  w.fail = new RouterError('bad_credentials', 'no')
+  w.time += 121_000; await auto.tick(); w.time += 9e9; await auto.tick()
+  assert.equal(w.tried.length, 3)
+})
+
+test('with a VPN on or the Wi-Fi still joining, the last router used gets a quiet try', async () => {
+  const { w, auto } = wander()
+  w.ip = null; w.mac = null; w.fail = new RouterError('unreachable', 'gone')
+  await auto.tick()
+  assert.deepEqual([w.tried, auto.status()], [['office'], null])
+  // The Wi-Fi came up: no need to wait out the two minutes.
+  w.ip = '192.168.1.1'; w.mac = 'home'; w.fail = null
+  await auto.tick()
+  assert.deepEqual(w.tried, ['office', 'home'])
 })

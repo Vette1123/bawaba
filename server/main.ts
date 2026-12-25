@@ -3,12 +3,13 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { api, MAC_ONLY, OPEN_WHILE_LOCKED } from './api.ts'
 import { leave, timed } from './access.ts'
+import { auto } from './autosign.ts'
 import { appLock } from './applock.ts'
 import { prune } from './db.ts'
 import { RouterError } from './drivers/types.ts'
 import { startNative } from './native.ts'
 import { CA_FILE, COOKIE, move, newMove, pair, phoneHosts, startPhone, tailName, track, whoIs, type Caller } from './phone.ts'
-import { savedRouters, session, subscribe } from './session.ts'
+import { session, subscribe } from './session.ts'
 
 const PORT = Number(process.env.PORT ?? 4455)
 const DIST = join(import.meta.dirname, '../dist')
@@ -132,14 +133,9 @@ if (import.meta.main) {
   server.listen(PORT, '127.0.0.1', () => console.log(`Bawaba → http://localhost:${PORT}`))
   startNative(PORT + 1, `http://localhost:${PORT}`)
   startPhone(answer(true))
-  const last = savedRouters()[0]
-  // A pause that ran out while Bawaba was closed still has to be lifted, so a router that is not there yet is tried again.
-  const resume = (id: string) => void session.connectSaved(id).then(() => console.log('Signed in to the router.'), (e: RouterError) => {
-    console.log(`Not signed in: ${e.message}`)
-    const signIns = session.signIns // someone who signs in and out again meanwhile wants to stay out
-    if (['unreachable', 'session_busy'].includes(e.code)) setTimeout(() => { if (!session.driver && session.signIns === signIns && savedRouters().some((r) => r.id === id)) resume(id) }, 120_000).unref()
-  })
-  if (last) resume(last.id)
+  // Also lifts a pause that ran out while Bawaba was closed, so a router that is not there yet is tried again.
+  void auto.tick()
+  setInterval(() => void auto.tick(), 15_000).unref()
   // Nobody would end a pause or a priority after this, so they end now. Blocks and bedtimes stay as they are.
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
     const { driver } = session

@@ -8,11 +8,12 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLab
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Switch } from '@/components/ui/switch'
-import { post, refresh, type ApiError, type AppState, type DnsGoal } from '@/lib/api'
+import { DEMO, post, refresh, useGet, useLive, type ApiError, type AppState } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { installed, IOS, phoneName } from '@/lib/pwa'
 import { go } from '@/lib/route'
-import { GoalPicker } from './dns.tsx'
+import { QuietHours } from './assistant.tsx'
+import { DnsWants } from './dns.tsx'
 
 /** The doorway every outside screen stands in: a stepped portal on the malachite wall. */
 function Portal({ children }: { children: ReactNode }) {
@@ -66,8 +67,27 @@ export function Connect({ state }: { state: AppState }) {
   const tries = err?.detail?.attemptsLeft as number | undefined
   const wait = err?.detail?.seconds as number | undefined
 
+  // Bawaba may be signing in by itself. The form steps aside until that ends, or until the owner wants another router.
+  useGet<AppState>('/state', { every: DEMO ? undefined : 2_000 })
+  const { auto } = state
+  const saved = state.routers.find((r) => r.id === auto?.id)
+  const [form, setForm] = useState(!auto?.trying)
+  useEffect(() => { if (!auto?.trying) setForm(true) }, [auto?.trying])
+
   const submit = (e: FormEvent) => { e.preventDefault(); if (!password) return pw.current?.focus(); signIn.mutate(undefined) }
 
+  if (!form) {
+    return (
+      <Portal>
+        <div className="flex flex-col items-center gap-2 py-8 text-center">
+          <LoaderCircle className="mb-4 size-9 animate-spin text-brass" strokeWidth={1.5} aria-hidden />
+          <h1 role="status">{t('connect.auto')}</h1>
+          <p className="max-w-full break-words text-muted-foreground">{t('connect.auto.to', { name: saved?.name ?? saved?.model ?? state.gateway ?? '' })}</p>
+          <Button variant="ghost" className="mt-5" onClick={() => setForm(true)}>{t('connect.auto.other')}</Button>
+        </div>
+      </Portal>
+    )
+  }
   return (
     <Portal>
       <h1>{t('connect.title')}</h1>
@@ -78,6 +98,7 @@ export function Connect({ state }: { state: AppState }) {
       {state.routers.length > 0 && (
         <div className="mt-4 border-y py-4">
           <h2 className="text-sm">{t('connect.saved')}</h2>
+          {auto?.code && !signIn.isPending && !err && <p role="status" className="mt-1.5 text-sm text-warn">{t('connect.auto.failed', { why: errorText({ code: auto.code } as ApiError, i) })}</p>}
           <ul className="mt-2 flex flex-col gap-2">
             {state.routers.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-3">
@@ -196,29 +217,37 @@ export function Locked() {
 }
 
 export function Onboarding({ state }: { state: AppState }) {
-  const { t, clock } = useI18n()
-  const [goal, setGoal] = useState<DnsGoal>(state.settings.goal)
-  const [auto, setAuto] = useState(state.settings.autopilot.on)
-  const { quietStart, quietEnd } = state.settings.autopilot
+  const { t } = useI18n()
+  const caps = useLive('snapshot')?.capabilities ?? []
+  const [dnsFilters, setFilters] = useState(state.settings.dnsFilters)
+  const [auto, setAuto] = useState(state.settings.autopilot)
   const start = useAct(async () => {
-    await post('/settings', { goal, autopilot: { on: auto }, onboarded: true })
+    await post('/settings', { dnsFilters, autopilot: { on: auto.on, quietStart: auto.quietStart, quietEnd: auto.quietEnd }, onboarded: true })
     void post('/assistant/check').then(() => refresh('/assistant'), () => {})
     go('assistant')
     await refresh('/state')
   })
   return (
     <Portal>
-      <h1>{t('onboard.title')}</h1>
-      <h2 className="mt-7 mb-3">{t('onboard.goal')}</h2>
-      <GoalPicker value={goal} onChange={setGoal} />
-      <Field orientation="horizontal" className="mt-7 border-t pt-6">
-        <FieldContent>
-          <FieldLabel htmlFor="auto">{t('onboard.auto')}</FieldLabel>
-          <FieldDescription>{t('onboard.auto.hint', { from: clock(quietStart * 60), to: clock(quietEnd * 60) })}</FieldDescription>
-        </FieldContent>
-        <Switch id="auto" checked={auto} onCheckedChange={setAuto} />
-      </Field>
-      <Button size="lg" className="mt-7 h-11 w-full" disabled={start.isPending} onClick={() => start.mutate()}>{t('onboard.go')}</Button>
+      <h1 className="mb-7">{t('onboard.title')}</h1>
+      <DnsWants value={dnsFilters} onChange={setFilters} />
+      <div className="mt-4 border-t pt-6">
+        <Field orientation="horizontal">
+          <FieldContent>
+            <FieldLabel htmlFor="auto" className="text-lg font-semibold">{t('onboard.auto')}</FieldLabel>
+            <FieldDescription>{t(auto.on ? 'onboard.auto.on' : 'onboard.auto.off')}</FieldDescription>
+          </FieldContent>
+          <Switch id="auto" checked={auto.on} onCheckedChange={(on) => setAuto({ ...auto, on })} />
+        </Field>
+        {auto.on && caps.includes('setWifi') && (
+          <fieldset className="mt-5 flex flex-col gap-2 transition-opacity duration-200 ease-out starting:opacity-0">
+            <legend className="contents"><span className="text-sm font-medium">{t('onboard.quiet')}</span></legend>
+            <QuietHours value={auto} onChange={(v) => setAuto({ ...auto, ...v })} />
+            <p className="text-sm text-muted-foreground">{t('onboard.quiet.hint')}</p>
+          </fieldset>
+        )}
+      </div>
+      <Button size="lg" className="mt-7 h-11 w-full" disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending && <LoaderCircle className="animate-spin" />}{t('onboard.go')}</Button>
     </Portal>
   )
 }

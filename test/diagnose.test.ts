@@ -3,19 +3,32 @@ import { test } from 'node:test'
 import { bestDns, currentDns, diagnose, healthScore, mayApply, type Autopilot, type Context, type Finding } from '../server/diagnose.ts'
 import type { DnsKind, DnsResult } from '../server/tools/dns.ts'
 
+import { blocks, FILTERS, suits, type DnsFilter } from '../server/dns-filters.ts'
+import { PRESETS } from '../server/tools/dns.ts'
+
 const res = (id: string, kind: DnsKind, score: number | null, lossPct = 0): DnsResult =>
   ({ id, name: id, kind, ips: [`${id}-ip`], cachedMs: score, uncachedMs: score, connectMs: score, lossPct, score })
 const lan = (ip?: string) => ({ routerIp: '192.168.1.1', subnet: '255.255.255.0', dhcpEnabled: true, rangeStart: '', rangeEnd: '', dnsAuto: !ip, dns: ip ? [ip] : [] })
 const ctx = (extra: Partial<Context> = {}): Context =>
-  ({ goal: 'fast', capabilities: ['setLan', 'setWifi', 'reboot', 'setToggle'], snapshot: { devices: [] }, ...extra })
+  ({ dnsFilters: [], capabilities: ['setLan', 'setWifi', 'reboot', 'setToggle'], snapshot: { devices: [] }, ...extra })
 const ids = (c: Context) => diagnose(c).map((f) => f.id)
 const find = (c: Context, id: string) => diagnose(c).find((f) => f.id === id)
 
-const all = [res('router', 'isp', 90), res('cf', 'fast', 40), res('quad9', 'secure', 60), res('fam', 'family', 70), res('ads', 'adblock', 80), res('dead', 'fast', null)]
+const all = [res('router', 'isp', 90), res('cf', 'fast', 40), res('quad9', 'secure', 60), res('cloudflare-family', 'family', 70), res('adguard', 'adblock', 80), res('adguard-family', 'family', 95), res('dead', 'fast', null)]
 
-test('bestDns picks the lowest score that fits the goal', () => {
-  assert.deepEqual((['fast', 'secure', 'family', 'adblock'] as const).map((g) => bestDns(all, g)?.id), ['cf', 'quad9', 'fam', 'ads'])
-  assert.equal(bestDns([res('dead', 'fast', null)], 'fast'), undefined)
+test('the fastest DNS that does everything asked wins, and it never drops something nobody asked to lose', () => {
+  const pick = (...want: DnsFilter[]) => bestDns(all, want)?.id
+  assert.deepEqual([pick(), pick('malware'), pick('adult'), pick('ads')], ['cf', 'quad9', 'cloudflare-family', 'adguard'])
+  assert.deepEqual([pick('malware', 'adult'), pick('malware', 'ads'), pick('adult', 'ads'), pick('malware', 'adult', 'ads')], ['cloudflare-family', 'adguard', 'adguard-family', 'adguard-family'])
+  assert.equal(bestDns([res('dead', 'fast', null)], []), undefined)
+})
+
+test('every choice of filters has at least two services to race, and every filter service is listed', () => {
+  for (let i = 0; i < 1 << FILTERS.length; i++) {
+    const want = FILTERS.filter((_, b) => i & (1 << b))
+    assert.ok(PRESETS.filter((p) => suits(p.id, want)).length >= 2, want.join('+') || 'none')
+  }
+  assert.deepEqual(PRESETS.filter((p) => ['secure', 'family', 'adblock'].includes(p.kind) !== blocks(p.id).length > 0), [])
 })
 
 test('currentDns is the router relay unless a server was set by hand', () => {
@@ -37,13 +50,19 @@ test('a small DNS gap does not switch; a big one does', () => {
 })
 
 test('dns_goal and dns_failing', () => {
-  const goal = find(ctx({ dns: all, goal: 'family' }), 'dns_goal')!
-  assert.equal(goal.key, 'dns_goal:family')
-  assert.deepEqual(goal.action!.args, { dnsAuto: false, dns: ['fam-ip'] })
+  const goal = find(ctx({ dns: all, dnsFilters: ['adult'] }), 'dns_goal')!
+  assert.equal(goal.key, 'dns_goal:adult')
+  assert.deepEqual(goal.action!.args, { dnsAuto: false, dns: ['cloudflare-family-ip'] })
   for (const bad of [res('router', 'isp', null, 100), res('router', 'isp', 30, 20)]) {
     const f = find(ctx({ dns: [bad, res('cf', 'fast', 40)] }), 'dns_failing')!
     assert.equal(f.level, 'urgent')
   }
+})
+
+test('with nothing ticked, a filtering DNS already in use is left alone unless another is clearly faster', () => {
+  const family = res('cloudflare-family', 'family', 40)
+  const ids = (ms: number) => diagnose(ctx({ lan: lan('cloudflare-family-ip'), dns: [family, res('cf', 'fast', ms)] })).filter((f) => f.area === 'dns').map((f) => f.id)
+  assert.deepEqual([ids(38), ids(12)], [['dns_good'], ['dns_faster']])
 })
 
 test('intercepted DNS is reported even with no usable server', () => {

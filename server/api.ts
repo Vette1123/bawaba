@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { aiAccess, callAi, shareReport } from './ai.ts'
-import { autopilot, apply, benchmarkDns, checkup, dismiss, goal, history, lastReport, lastRun, undo } from './assistant.ts'
+import { autopilot, apply, benchmarkDns, checkup, dismiss, dnsFilters, history, lastReport, lastRun, undo } from './assistant.ts'
 import { block, cutEveryone, extraTime, kick, leave, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
 import { appLock } from './applock.ts'
 import { bad, bool, call, int, privateIp, str, text, validIps, type Args } from './calls.ts'
@@ -11,6 +11,8 @@ import { healthHistory } from './health.ts'
 import { nativeKey } from './native.ts'
 import { addPush, dropPush, pushKey, sendPush } from './notify.ts'
 import { newCode, phoneState, setPhone, unpair, type Caller } from './phone.ts'
+import { auto } from './autosign.ts'
+import { FILTERS } from './dns-filters.ts'
 import { emit, gatewayIp, runJobs, savedRouters, session } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
 import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
@@ -31,9 +33,9 @@ export const api: Record<string, Handler> = {
   'GET /state': async (_, who) => ({
     locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
     ...(!who.phone && appLock.locked ? {} : {
-      routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, gateway: await gatewayIp(), nativeKey: who.phone ? '' : nativeKey,
+      routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, auto: auto.status(), gateway: await gatewayIp(), nativeKey: who.phone ? '' : nativeKey,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
-      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), goal: goal(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: join(import.meta.dirname, '..') },
+      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: join(import.meta.dirname, '..') },
     }),
   }),
   'POST /unlock': () => appLock.unlock(),
@@ -52,12 +54,12 @@ export const api: Record<string, Handler> = {
     return session.router && session.router.id !== id ? leave(go) : go()
   },
   // Always signs out. `left` names whoever the router would not let go of. Their record stays, so Devices still shows it after the next sign-in.
-  'POST /disconnect': () => leave(async (left) => { await session.disconnect(); return { left: left.map((d) => d.name) } }),
+  'POST /disconnect': () => leave(async (left) => { await session.disconnect(); session.signedOut = true; return { left: left.map((d) => d.name) } }),
   'POST /forget': async (a) => {
     const id = text(a.id, 'Router')
     if (session.router?.id !== id) return session.forget(id)
     // Forgetting deletes the record of who is cut off, so it waits until nobody is.
-    return leave(async (left, why) => { if (left.length) throw why; return session.forget(id) })
+    return leave(async (left, why) => { if (left.length) throw why; session.signedOut = true; return session.forget(id) })
   },
   'POST /trust': (a) => { db.prepare('UPDATE routers SET pin = NULL WHERE id = ?').run(text(a.id, 'Router')); return { ok: true } },
   'POST /refresh': () => session.poll().then(() => session.snapshot),
@@ -111,13 +113,13 @@ export const api: Record<string, Handler> = {
   'POST /events/clear': () => { db.exec('DELETE FROM events'); return { ok: true } },
 
   // assistant
-  'GET /assistant': () => ({ report: lastReport(), history: session.router ? history(session.router.id) : [], autopilot: autopilot(), goal: goal() }),
+  'GET /assistant': () => ({ report: lastReport(), history: session.router ? history(session.router.id) : [], autopilot: autopilot() }),
   'POST /assistant/check': () => checkup(),
   'POST /assistant/apply': (a) => apply(text(a.key, 'Recommendation', 400), 'user'),
   'POST /assistant/undo': (a) => undo(int(a.id, 'Change', 1, 1e9)),
   'POST /assistant/dismiss': (a) => dismiss(text(a.key, 'Recommendation', 400), a.on !== false),
   'POST /settings': (a) => {
-    if (a.goal !== undefined) setting.set('dnsGoal', ['fast', 'secure', 'family', 'adblock'].includes(a.goal as string) ? a.goal : bad('Unknown DNS goal.'))
+    if (a.dnsFilters !== undefined) setting.set('dnsFilters', Array.isArray(a.dnsFilters) && a.dnsFilters.every((f) => FILTERS.includes(f)) ? FILTERS.filter((f) => (a.dnsFilters as string[]).includes(f)) : bad('Unknown DNS filter.'))
     if (a.notifications !== undefined) setting.set('notifications', bool(a.notifications, 'notifications'))
     if (a.lang !== undefined) setting.set('lang', a.lang === 'ar' ? 'ar' : 'en')
     if (a.ai !== undefined) setting.set('ai', ['off', 'read', 'full'].includes(a.ai as string) ? a.ai : bad('Unknown AI access level.'))

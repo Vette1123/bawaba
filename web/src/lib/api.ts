@@ -4,7 +4,9 @@ import type { Snapshot } from '../../../server/session.ts'
 import { track } from './live.ts'
 
 export type * from '../../../server/session.ts'
-export type { Finding, Autopilot, DnsGoal } from '../../../server/diagnose.ts'
+export type { Finding, Autopilot } from '../../../server/diagnose.ts'
+import type { DnsFilter } from '../../../server/dns-filters.ts'
+export type { DnsFilter }
 export type { DnsResult, DnsPreset } from '../../../server/tools/dns.ts'
 export type { SpeedResult } from '../../../server/tools/speed.ts'
 export type { Signal, Neighbor, Verdict, PingStats } from '../../../server/tools/net.ts'
@@ -93,12 +95,14 @@ export interface AppState {
   locked: boolean
   phone: { mac: string | null } | null
   active: string | null
+  /** A sign-in Bawaba started by itself: under way, or how the last one failed. */
+  auto: import('../../../server/autosign.ts').AutoStatus | null
   gateway: string | null
   nativeKey: string
   routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number }[]
   supported: { id: string; models: string[] }[]
   settings: {
-    notifications: boolean; appLock: boolean; goal: import('../../../server/diagnose.ts').DnsGoal; autopilot: import('../../../server/diagnose.ts').Autopilot
+    notifications: boolean; appLock: boolean; dnsFilters: DnsFilter[]; autopilot: import('../../../server/diagnose.ts').Autopilot
     customDns: { name: string; ips: string[] }[]; onboarded: boolean; ai: 'off' | 'read' | 'full'; root: string
   }
 }
@@ -110,7 +114,6 @@ export interface AssistantState {
   report: import('../../../server/assistant.ts').Report | null
   history: { id: number; at: number; finding: string; by: string; data: Record<string, string | number | null>; result: string; canUndo: boolean }[]
   autopilot: AppState['settings']['autopilot']
-  goal: AppState['settings']['goal']
 }
 export interface Scan {
   near: { channel: number; band: string; rssi: number }[]

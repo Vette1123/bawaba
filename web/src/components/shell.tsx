@@ -4,6 +4,7 @@ import { cn } from 'cn'
 import { contact } from '@/components/bits'
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { DEMO, useGet, useLive, type AppState, type AssistantState, type Snapshot } from '@/lib/api'
+import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
 import { href, type Page } from '@/lib/route'
@@ -15,6 +16,8 @@ export interface ViewProps { state: AppState; snapshot: Snapshot | null }
 const BARE = new URLSearchParams(location.search).has('bare')
 
 /** Within reach of a thumb. The rest is behind More. */
+/** The phone header has room for three words. */
+const SHORT: Partial<Record<Key, Key>> = { 'home.router_busy': 'home.router_busy.short', 'home.router_error': 'home.router_error.short' }
 const TABS: [Page, LucideIcon][] = [['home', House], ['devices', RouterIcon], ['assistant', Sparkles], ['wifi', Wifi]]
 const NAV: [Page, LucideIcon][][] = [
   [['home', House], ['assistant', Sparkles], ['devices', RouterIcon], ['dns', Waypoints], ['wifi', Wifi], ['usage', Activity], ['tools', Wrench]],
@@ -118,7 +121,7 @@ export function Shell({ snapshot, route, children }: ViewProps & { route: Page; 
       </aside>
       <header className="sticky top-0 z-20 flex min-h-[calc(3.25rem+env(safe-area-inset-top))] items-center justify-between gap-4 bg-door px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] text-door-foreground [--ring:var(--door-brass)] lg:hidden">
         <Brand />
-        {snapshot && <span dir="auto" className={cn('min-w-0 truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(contact(snapshot.error) === 'home.router_busy' ? 'home.router_busy.short' : contact(snapshot.error)) : snapshot.router.name ?? t('app.updated', { time: ago(snapshot.at) })}</span>}
+        {snapshot && <span dir="auto" className={cn('min-w-0 truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(SHORT[contact(snapshot.error)] ?? contact(snapshot.error)) : snapshot.router.name ?? t('app.updated', { time: ago(snapshot.at) })}</span>}
       </header>
       <div className="min-w-0">
         {DEMO && !BARE && (

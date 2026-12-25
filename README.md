@@ -21,7 +21,7 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 
 ### Speed and DNS
 
-- Race 15 DNS servers from your own line, including WE, Cloudflare, Google, Quad9 and AdGuard, and some that block ads or adult sites.
+- Race 16 DNS servers from your own line, including WE, Cloudflare, Google, Quad9 and AdGuard. Tick what to block (malware, adult sites, ads, or any mix) and Bawaba recommends the fastest one that does it all.
 - Run a speed test that also shows how much the line slows down when it is busy.
 - Get a plain answer to "is it the Wi-Fi or the line?"
 - Walk around the house with the coverage meter, and see how crowded your Wi-Fi channel is.
@@ -69,7 +69,7 @@ pnpm build
 pnpm start
 ```
 
-Open http://localhost:4455 and sign in with the user name and password printed on the router. The password is saved in the macOS Keychain.
+Open http://localhost:4455 and sign in with the user name and password printed on the router. The password is saved in the macOS Keychain, and from then on Bawaba signs in by itself to whichever saved router your Mac is on.
 
 These routers lock you out after a few wrong passwords, so Bawaba never retries one that was refused. They also let in one person at a time: sign out of the router's own page first.
 

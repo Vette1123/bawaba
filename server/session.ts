@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process'
-import { networkInterfaces } from 'node:os'
+import { execFile, execFileSync } from 'node:child_process'
+import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { db, logEvent, setting } from './db.ts'
 import { createDriver, identify } from './drivers/registry.ts'
 import { RouterHttp } from './drivers/http.ts'
@@ -29,10 +29,20 @@ const listeners = new Set<Listener>()
 export const subscribe = (l: Listener) => { listeners.add(l); wake(); return () => listeners.delete(l) }
 export const emit: Listener = (type, data) => { for (const l of listeners) l(type, data) }
 
-/** MACs of this Mac, so the app can never cut off the machine it runs on. */
-export function selfMacs(): Set<string> {
-  return new Set(Object.values(networkInterfaces()).flat().filter((i) => i && !i.internal).map((i) => i!.mac.toUpperCase()))
+/** What macOS 27 tells an app instead of the real hardware address. */
+const HIDDEN = '02:00:00:00:00:00'
+const interfaces = () => Object.values(networkInterfaces()).flat().filter((i) => !!i && !i.internal) as NetworkInterfaceInfo[]
+/** macOS hides this Mac's hardware address from Node, but its own ifconfig still shows it. */
+const hardware = () => { try { return execFileSync('/sbin/ifconfig', ['-a'], { encoding: 'utf8', timeout: 3000 }) } catch { return '' } }
+
+/** This Mac's rows in the router's list: by hardware address, else whoever is online with this Mac's IP address. */
+export function findSelf(devices: Pick<Device, 'mac' | 'ip' | 'online'>[], macs: Set<string>, ips: Set<string>): Set<string> {
+  const byMac = devices.filter((d) => macs.has(d.mac))
+  return new Set((byMac.length ? byMac : devices.filter((d) => d.online && ips.has(d.ip))).map((d) => d.mac))
 }
+const realMacs = () => new Set([...interfaces().map((i) => i.mac), ...[...hardware().matchAll(/\bether ([0-9a-f:]{17})/gi)].map((m) => m[1]!)].map((m) => m.toUpperCase()).filter((m) => m !== HIDDEN))
+/** MACs of this Mac, so the app can never cut off the machine it runs on. */
+export const selfMacs = (): Set<string> => new Set([...realMacs(), ...(session.snapshot?.devices.filter((d) => d.isSelf).map((d) => d.mac) ?? [])])
 
 /** Paired phones, kept by phone.ts. */
 export const phoneMacs = new Set<string>()
@@ -44,7 +54,7 @@ export function gatewayIp(): Promise<string | null> {
 }
 
 /** `mac:` and the router's hardware address: the only way to know a router that has no certificate. */
-const hardwarePin = (ip: string): Promise<string | null> =>
+export const hardwarePin = (ip: string): Promise<string | null> =>
   new Promise((r) => execFile('/usr/sbin/arp', ['-n', ip], { timeout: 3000 }, (_e, out) => { const m = out?.match(/ at ([0-9a-f:]{11,17}) on /i)?.[1]; r(m ? `mac:${m}` : null) }))
 
 /** The pin to go on with, or a refusal when something else answers at this address. A router that learned HTTPS moves on to its certificate. */
@@ -59,7 +69,7 @@ export const savedRouters = () => db.prepare('SELECT * FROM routers ORDER BY las
 
 class Session {
   #turn: Promise<unknown> = Promise.resolve()
-  #connecting: Promise<Snapshot | null> | null = null
+  #connecting: { key: string; done: Promise<Snapshot | null> } | null = null
   driver: Driver | null = null
   router: SavedRouter | null = null
   snapshot: Snapshot | null = null
@@ -67,8 +77,8 @@ class Session {
   readAt = 0
   #last: { at: number; rx: number; tx: number; dev: Map<string, { rx: number; tx: number }> } | null = null
   #tick = 0
-  /** How many times someone signed in, so a retry left over from before knows it is out of date. */
-  signIns = 0
+  /** The owner signed out and wants to stay out, so nothing signs in by itself. */
+  signedOut = false
 
   get capabilities() {
     return this.driver ? OPTIONAL.filter((m) => typeof this.driver![m] === 'function') : []
@@ -84,9 +94,15 @@ class Session {
     return run
   }
 
-  /** A second tap while the first sign-in is still running shares it: each extra try could cost one of the router's three. */
-  connect(host: string, creds: Credentials, remember: boolean) {
-    return (this.#connecting ??= this.#connect(host, creds, remember).finally(() => { this.#connecting = null }))
+  /**
+   * A second tap while the first sign-in is still running shares it: each extra try could cost one of the router's three.
+   * Another router, or another password, waits its turn instead of being answered with the first one's result.
+   */
+  async connect(host: string, creds: Credentials, remember: boolean): Promise<Snapshot | null> {
+    const key = JSON.stringify([host, creds.username, creds.password])
+    while (this.#connecting && this.#connecting.key !== key) await this.#connecting.done.catch(() => {})
+    this.#connecting ??= { key, done: this.#connect(host, creds, remember).finally(() => { this.#connecting = null }) }
+    return this.#connecting.done
   }
 
   async #connect(host: string, creds: Credentials, remember: boolean) {
@@ -112,7 +128,7 @@ class Session {
     this.router = routerRow(id)!
     this.#last = null
     this.#tick = 0
-    this.signIns++
+    this.signedOut = false
     logEvent(id, 'connected', { model: found.model })
     await this.poll()
     if (remember) await saveLogin(id, creds)
@@ -122,7 +138,7 @@ class Session {
   async connectSaved(id: string) {
     const r = routerRow(id)
     const creds = r && (await loadLogin(id))
-    if (!r || !creds) throw new RouterError('bad_credentials', 'No saved login for this router.')
+    if (!r || !creds) throw new RouterError('bad_credentials', 'No saved login for this router.', { noLogin: true })
     try {
       return await this.connect(r.host, { ...creds, known: true }, false)
     } catch (e) {
@@ -206,7 +222,7 @@ class Session {
     const allowed = new Map((db.prepare(`SELECT a.mac, a.minutes + iif(a.extra_day = ?, a.extra, 0) AS minutes, (SELECT coalesce(sum(online_sec), 0) FROM usage u WHERE u.router = a.router AND u.mac = a.mac AND u.hour >= ?) / 60 AS used FROM allowances a WHERE a.router = ?`)
       .all(`${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`, Math.floor(day.getTime() / 3_600_000), router.id) as unknown as { mac: string; minutes: number; used: number }[]).map((a) => [a.mac, { minutes: a.minutes, used: a.used }]))
     const firstScan = known.size === 0
-    const self = selfMacs()
+    const self = findSelf(raw, realMacs(), new Set(interfaces().map((i) => i.address)))
     const upsert = db.prepare(`INSERT INTO devices (router, mac, hostname, ip, band, first_seen, last_seen, seen_ack) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (router, mac) DO UPDATE SET hostname = coalesce(nullif(excluded.hostname, ''), hostname), ip = coalesce(nullif(excluded.ip, ''), ip), band = excluded.band, last_seen = excluded.last_seen`)
 

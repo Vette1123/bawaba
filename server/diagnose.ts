@@ -1,12 +1,12 @@
 import type { Snapshot } from './session.ts'
 import type { LanSettings, Toggle, WifiNetwork } from './drivers/types.ts'
-import type { DnsKind, DnsResult } from './tools/dns.ts'
+import { suits, type DnsFilter } from './dns-filters.ts'
+import type { DnsResult } from './tools/dns.ts'
 import type { Neighbor, PingStats, Signal, Verdict } from './tools/net.ts'
 import { rateChannels } from './tools/net.ts'
 import type { SpeedResult } from './tools/speed.ts'
 
 /** Pure rules: measurements in, findings out. Wording lives in the UI (English and Arabic), keyed by finding id. */
-export type DnsGoal = 'fast' | 'secure' | 'family' | 'adblock'
 export type Impact = 'none' | 'wifi' | 'offline'
 export interface Action { method: string; args: Record<string, unknown>; impact: Impact }
 export interface Finding {
@@ -19,7 +19,7 @@ export interface Finding {
 }
 
 export interface Context {
-  goal: DnsGoal
+  dnsFilters: DnsFilter[]
   capabilities: string[]
   snapshot: Pick<Snapshot, 'info' | 'devices' | 'line' | 'wan'>
   wifi?: WifiNetwork[]
@@ -36,7 +36,6 @@ export interface Context {
   outages24h?: number
 }
 
-const KINDS: Record<DnsGoal, DnsKind[]> = { fast: ['isp', 'fast', 'custom'], secure: ['secure'], family: ['family'], adblock: ['adblock'] }
 const round = (n: number) => Math.round(n)
 
 export function currentDns(ctx: Pick<Context, 'lan' | 'dns'>): DnsResult | undefined {
@@ -44,15 +43,15 @@ export function currentDns(ctx: Pick<Context, 'lan' | 'dns'>): DnsResult | undef
   return ctx.dns?.find((r) => r.id !== 'router' && r.ips.includes(ctx.lan!.dns[0]!))
 }
 
-export function bestDns(results: DnsResult[], goal: DnsGoal): DnsResult | undefined {
-  return results.filter((r) => KINDS[goal].includes(r.kind) && r.score !== null).sort((a, b) => a.score! - b.score!)[0]
+export function bestDns(results: DnsResult[], want: DnsFilter[]): DnsResult | undefined {
+  return results.filter((r) => suits(r.id, want) && r.score !== null).sort((a, b) => a.score! - b.score!)[0]
 }
 
 function dns(ctx: Context): Finding[] {
   if (!ctx.dns?.length) return []
   const out: Finding[] = []
   const cur = currentDns(ctx)
-  const best = bestDns(ctx.dns, ctx.goal)
+  const best = bestDns(ctx.dns, ctx.dnsFilters)
   const setTo = (r: DnsResult): Action | undefined => (ctx.capabilities.includes('setLan')
     ? { method: 'setLan', args: r.id === 'router' ? { dnsAuto: true } : { dnsAuto: false, dns: r.ips }, impact: 'none' } : undefined)
   if (ctx.dnsIntercepted) out.push({ id: 'dns_intercepted', key: 'dns_intercepted', area: 'dns', level: 'fix', data: {} })
@@ -60,8 +59,8 @@ function dns(ctx: Context): Finding[] {
   const data = { to: best.name, ip: best.ips.join(', '), toMs: round(best.score!), from: cur?.name ?? null, fromMs: cur?.score != null ? round(cur.score) : null }
   if (cur && (cur.score === null || cur.lossPct >= 20)) {
     out.push({ id: 'dns_failing', key: 'dns_failing', area: 'dns', level: 'urgent', data: { ...data, lossPct: cur.lossPct }, action: setTo(best) })
-  } else if (cur && !KINDS[ctx.goal].includes(cur.kind)) {
-    out.push({ id: 'dns_goal', key: `dns_goal:${ctx.goal}`, area: 'dns', level: 'fix', data: { ...data, goal: ctx.goal, costMs: round(best.score! - cur.score!) }, action: setTo(best) })
+  } else if (cur && ctx.dnsFilters.length && !suits(cur.id, ctx.dnsFilters)) {
+    out.push({ id: 'dns_goal', key: `dns_goal:${ctx.dnsFilters.join('+')}`, area: 'dns', level: 'fix', data: { ...data, filters: ctx.dnsFilters.join(', '), costMs: round(best.score! - cur.score!) }, action: setTo(best) })
   } else if (!cur || cur.score! - best.score! >= Math.max(10, cur.score! * 0.15)) {
     // Small gaps are noise between runs; switching for them would flap every night.
     out.push({ id: 'dns_faster', key: `dns_faster:${best.id}`, area: 'dns', level: 'fix', data, action: setTo(best) })

@@ -13,6 +13,21 @@ import { useI18n } from '@/lib/i18n'
 
 const STEPS = ['line', 'wifi', 'settings', 'dns', 'internet']
 
+type Hours = Pick<Autopilot, 'quietStart' | 'quietEnd'>
+export function QuietHours({ value, onChange, disabled }: { value: Hours; onChange: (v: Partial<Hours>) => void; disabled?: boolean }) {
+  const { t, clock } = useI18n()
+  return (
+    <span className="flex items-center gap-2">
+      {([['quietStart', 'quietEnd', 'dev.schedule.from'], ['quietEnd', 'quietStart', 'dev.schedule.to']] as const).map(([k, other, label]) => (
+        <Select key={k} value={String(value[k])} onValueChange={(v) => onChange({ [k]: Number(v) })} disabled={disabled}>
+          <SelectTrigger aria-label={t(label)}><SelectValue /></SelectTrigger>
+          <SelectContent>{Array.from({ length: 24 }, (_, h) => <SelectItem key={h} value={String(h)} disabled={h === value[other]}>{clock(h * 60)}</SelectItem>)}</SelectContent>
+        </Select>
+      ))}
+    </span>
+  )
+}
+
 export function useCheckup() {
   const { t, has } = useI18n()
   const live = useLive('checkup')
@@ -89,14 +104,7 @@ export function Assistant({ state }: ViewProps) {
             ))}
             <fieldset className="flex flex-wrap items-center justify-between gap-3 py-3" disabled={!auto.on}>
               <legend className="contents"><span className="max-w-[24ch] text-sm font-medium">{t('as.auto.quiet')}</span></legend>
-              <span className="flex items-center gap-2">
-                {(['quietStart', 'quietEnd'] as const).map((k) => (
-                  <Select key={k} value={String(auto[k])} onValueChange={(v) => save.mutate({ [k]: Number(v) })} disabled={!auto.on}>
-                    <SelectTrigger aria-label={t(k === 'quietStart' ? 'dev.schedule.from' : 'dev.schedule.to')}><SelectValue /></SelectTrigger>
-                    <SelectContent>{Array.from({ length: 24 }, (_, h) => <SelectItem key={h} value={String(h)}>{clock(h * 60)}</SelectItem>)}</SelectContent>
-                  </Select>
-                ))}
-              </span>
+              <QuietHours value={auto} disabled={!auto.on} onChange={(v) => save.mutate(v)} />
             </fieldset>
           </div>
         </Section>

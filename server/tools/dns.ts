@@ -19,6 +19,7 @@ export const PRESETS: DnsPreset[] = [
   { id: 'cleanbrowsing-family', name: 'CleanBrowsing Family', kind: 'family', ips: ['185.228.168.168', '185.228.169.168'] },
   { id: 'opendns-family', name: 'OpenDNS FamilyShield', kind: 'family', ips: ['208.67.222.123', '208.67.220.123'] },
   { id: 'adguard-family', name: 'AdGuard Family', kind: 'family', ips: ['94.140.14.15', '94.140.15.16'] },
+  { id: 'controld-family', name: 'Control D Family', kind: 'family', ips: ['76.76.2.4', '76.76.10.4'] },
   { id: 'adguard', name: 'AdGuard', kind: 'adblock', ips: ['94.140.14.14', '94.140.15.15'] },
   { id: 'controld-ads', name: 'Control D Ads', kind: 'adblock', ips: ['76.76.2.2', '76.76.10.2'] },
 ]

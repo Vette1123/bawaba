@@ -80,11 +80,12 @@ const PRESETS: DnsPreset[] = [
   { id: 'google', name: 'Google', kind: 'fast', ips: ['8.8.8.8', '8.8.4.4'] }, { id: 'gcore', name: 'Gcore', kind: 'fast', ips: ['95.85.95.85', '2.56.220.2'] },
   { id: 'opendns', name: 'OpenDNS', kind: 'fast', ips: ['208.67.222.222', '208.67.220.220'] }, { id: 'quad9', name: 'Quad9', kind: 'secure', ips: ['9.9.9.9', '149.112.112.112'] },
   { id: 'cloudflare-security', name: 'Cloudflare Security', kind: 'secure', ips: ['1.1.1.2', '1.0.0.2'] }, { id: 'cloudflare-family', name: 'Cloudflare Family', kind: 'family', ips: ['1.1.1.3', '1.0.0.3'] },
-  { id: 'adguard-family', name: 'AdGuard Family', kind: 'family', ips: ['94.140.14.15', '94.140.15.16'] }, { id: 'adguard', name: 'AdGuard', kind: 'adblock', ips: ['94.140.14.14', '94.140.15.15'] },
+  { id: 'adguard-family', name: 'AdGuard Family', kind: 'family', ips: ['94.140.14.15', '94.140.15.16'] }, { id: 'controld-family', name: 'Control D Family', kind: 'family', ips: ['76.76.2.4', '76.76.10.4'] },
+  { id: 'controld-ads', name: 'Control D Ads', kind: 'adblock', ips: ['76.76.2.2', '76.76.10.2'] }, { id: 'adguard', name: 'AdGuard', kind: 'adblock', ips: ['94.140.14.14', '94.140.15.15'] },
 ]
 const TIMES: Record<string, [number | null, number, number, number]> = {
   router: [4, 61, 52, 0], we: [11, 58, 53, 0], gcore: [41, 78, 44, 0], google: [46, 72, 47, 0], cloudflare: [49, 88, 66, 0], opendns: [58, 97, 61, 4], quad9: [62, 110, 70, 0],
-  'cloudflare-security': [50, 91, 66, 0], 'cloudflare-family': [51, 90, 67, 0], 'adguard-family': [83, 142, 74, 0], adguard: [82, 139, 73, 8],
+  'cloudflare-security': [50, 91, 66, 0], 'cloudflare-family': [51, 90, 67, 0], 'adguard-family': [83, 142, 74, 0], 'controld-family': [88, 151, 79, 0], 'controld-ads': [87, 149, 79, 0], adguard: [82, 139, 73, 8],
 }
 const results: DnsResult[] = [{ id: 'router', name: 'Router automatic', kind: 'isp' as const, ips: ['192.168.1.1'] }, ...PRESETS.map((p) => ({ ...p, ips: p.ips.filter((x): x is string => !!x) }))].map((p) => {
   const [c, u, k, loss] = TIMES[p.id]!
@@ -121,9 +122,10 @@ let checkedAt = start - 3 * HOUR
 const report = () => ({ at: checkedAt, score: score(findings), findings, dns: results })
 
 const app: AppState = {
-  phone: null, locked: q.get('screen') === 'lock', active: q.get('screen') === 'connect' ? null : 'demo', gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [{ id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, username: 'admin', last_used: start - HOUR }],
+  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'signing', 'refused'].includes(q.get('screen') ?? '') ? null : 'demo',
+  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : null, gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [{ id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, username: 'admin', last_used: start - HOUR }],
   supported: [{ id: 'huawei-ont', models: ['DN8245V-56'] }],
-  settings: { notifications: true, appLock: false, goal: 'fast', autopilot: { on: true, dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], onboarded: q.get('screen') !== 'onboarding', ai: 'read', root: '~/bawaba' },
+  settings: { notifications: true, appLock: false, dnsFilters: [], autopilot: { on: q.get('screen') !== 'onboarding', dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], onboarded: q.get('screen') !== 'onboarding', ai: 'read', root: '~/bawaba' },
 }
 
 const e = (h: number, kind: string, data: LogEvent['data'] = {}): LogEvent => ({ id: Math.round(h * 1000), at: start - h * HOUR, kind, data })
@@ -199,7 +201,7 @@ const routes: Record<string, (b: Body, p: URLSearchParams) => unknown> = {
   'GET /health': (_, p) => health(Number(p.get('hours'))),
   'GET /events': () => events,
   'POST /events/clear': () => { events = [] },
-  'GET /assistant': (): AssistantState => ({ report: q.get('screen') === 'fresh' ? null : report(), history, autopilot: app.settings.autopilot, goal: app.settings.goal }),
+  'GET /assistant': (): AssistantState => ({ report: q.get('screen') === 'fresh' ? null : report(), history, autopilot: app.settings.autopilot }),
   'POST /assistant/check': async () => {
     for (const step of ['line', 'wifi', 'settings', 'dns', 'internet']) { send('checkup', { step }); await wait(900) }
     send('checkup', { step: null }); checkedAt = Date.now(); return report()

@@ -5,24 +5,37 @@ import { Page, Section, useAct } from '@/components/bits'
 import type { ViewProps } from '@/components/shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/ui/input-group'
 import { Progress } from '@/components/ui/progress'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { toast } from 'sonner'
-import { call, post, refresh, useCall, useGet, useLive, type DnsGoal, type DnsPreset, type DnsResult, type LanSettings } from '@/lib/api'
+import { call, post, refresh, useCall, useGet, useLive, type DnsFilter, type DnsPreset, type DnsResult, type LanSettings } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { blocks, FILTERS, suits } from '../../../server/dns-filters.ts'
 
-const GOALS = ['fast', 'secure', 'family', 'adblock'] as const
-const KINDS: Record<DnsGoal, string[]> = { fast: ['isp', 'fast', 'custom'], secure: ['secure'], family: ['family'], adblock: ['adblock'] }
-
-export function GoalPicker({ value, onChange }: { value: DnsGoal; onChange: (g: DnsGoal) => void }) {
-  const { t } = useI18n()
+/** Speed is not a choice here because it always counts: the fastest service that does everything ticked is the one recommended. */
+export function DnsWants({ value, onChange }: { value: DnsFilter[]; onChange: (v: DnsFilter[]) => void }) {
+  const { t, list } = useI18n()
+  const { data } = useGet<{ presets: DnsPreset[] }>('/dns')
+  const match = data?.presets.filter((p) => suits(p.id, value)) ?? []
   return (
-    <ToggleGroup type="single" variant="outline" className="flex-wrap" aria-label={t('dns.goal')} value={value} onValueChange={(v) => v && onChange(v as DnsGoal)}>
-      {GOALS.map((g) => <ToggleGroupItem key={g} value={g}>{t(`dns.goal.${g}`)}</ToggleGroupItem>)}
-    </ToggleGroup>
+    <FieldSet className="@container w-full gap-3">
+      <FieldLegend className="mb-3 text-lg font-semibold">{t('dns.want')}</FieldLegend>
+      <FieldDescription>{t('dns.want.hint')}</FieldDescription>
+      <div className="grid gap-2 @xl:grid-cols-3">
+        {FILTERS.map((f) => (
+          <FieldLabel key={f} htmlFor={`want-${f}`} className="transition-colors duration-150 has-data-checked:border-brass has-data-checked:bg-brass/10">
+            <Field orientation="horizontal">
+              <Checkbox id={`want-${f}`} checked={value.includes(f)} onCheckedChange={(on) => onChange(FILTERS.filter((x) => (x === f ? on === true : value.includes(x))))} />
+              <FieldContent><FieldTitle>{t(`dns.want.${f}`)}</FieldTitle><FieldDescription>{t(`dns.want.${f}.hint`)}</FieldDescription></FieldContent>
+            </Field>
+          </FieldLabel>
+        ))}
+      </div>
+      <p role="status" className="min-h-10 text-sm text-muted-foreground">{match.length > 0 && (value.length ? t('dns.want.some', { list: list(match.map((p) => p.name)) }) : t('dns.want.none', { n: match.length }))}</p>
+    </FieldSet>
   )
 }
 
@@ -30,7 +43,7 @@ type Row = Partial<DnsResult> & Pick<DnsResult, 'id' | 'name' | 'kind' | 'ips'>
 interface Tick { result: DnsResult; done: number; total: number }
 
 function Racer({ row: r, max, current, best, onUse, busy }: { row: Row; max: number; current: boolean; best: boolean; onUse: () => void; busy: boolean }) {
-  const { t, ms } = useI18n()
+  const { t, ms, list } = useI18n()
   const tested = r.lossPct !== undefined
   const dead = tested && (r.score === null || r.score === undefined)
   return (
@@ -41,7 +54,7 @@ function Racer({ row: r, max, current, best, onUse, busy }: { row: Row; max: num
           {best && <Badge>{t('dns.best')}</Badge>}
           {current && <Badge variant="outline">{t('dns.current')}</Badge>}
         </p>
-        <p className="text-sm text-muted-foreground"><span className="ltr">{r.ips[0]}</span> · {t(`dns.kind.${r.kind}`)}</p>
+        <p className="text-sm text-muted-foreground"><span className="ltr">{r.ips[0]}</span> · {blocks(r.id).length ? t('dns.blocks', { list: list(blocks(r.id).map((b) => t(`dns.blocks.${b}`))) }) : t(`dns.kind.${r.kind as 'isp' | 'fast' | 'custom'}`)}</p>
       </div>
       <div className="col-span-2 row-start-2 md:col-span-1 md:row-start-auto">
         {tested && !dead && (
@@ -72,7 +85,9 @@ export function Dns({ state, snapshot }: ViewProps) {
   const lan = useCall<LanSettings>('lan', caps.includes('lan'))
   const tick = useLive('dns') as Tick | undefined
   const [live, setLive] = useState<DnsResult[]>([])
-  const goal = state.settings.goal
+  // Ticks show at once: waiting for the server would make a second quick tick drop the first.
+  const [picked, setPicked] = useState<DnsFilter[] | null>(null)
+  const want = picked ?? state.settings.dnsFilters
   const saveSettings = useAct(async (s: Record<string, unknown>) => { await post('/settings', s); await refresh('/state', '/assistant') })
   const test = useAct(async () => { setLive([]); await post('/dns/test'); await refresh('/dns') })
   useEffect(() => { if (test.isPending && tick?.result) setLive((l) => (l.some((x) => x.id === tick.result.id) ? l : [...l, tick.result])) }, [tick, test.isPending])
@@ -90,15 +105,15 @@ export function Dns({ state, snapshot }: ViewProps) {
     ...state.settings.customDns.map((c, i) => ({ id: `custom-${i}`, kind: 'custom' as const, ...c })),
   ]
   const rows = known.map((k) => ({ ...k, ...results.find((r) => r.id === k.id) })).sort((a, b) => (a.score ?? 9e9) - (b.score ?? 9e9))
-  const fits = (r: Row) => KINDS[goal].includes(r.kind)
+  const fits = (r: Row) => suits(r.id, want)
   const best = test.isPending ? undefined : rows.find((r) => fits(r) && r.score != null && (r.lossPct ?? 0) < 20)
   const max = Math.max(1, ...rows.map((r) => r.score ?? 0))
   const isCurrent = (r: Row) => !!lan.data && (lan.data.dnsAuto || !lan.data.dns.length ? r.id === 'router' : r.id !== 'router' && r.ips.includes(lan.data.dns[0]!))
 
   return (
     <Page title={t('dns.title')} intro={t('dns.intro')}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3"><span className="font-medium">{t('dns.goal')}</span><GoalPicker value={goal} onChange={(g) => saveSettings.mutate({ goal: g })} /></div>
+      <div className="flex flex-col items-start gap-4">
+        <DnsWants value={want} onChange={(dnsFilters) => { setPicked(dnsFilters); saveSettings.mutate({ dnsFilters }, { onError: () => setPicked(null) }) }} />
         <Button size="lg" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending && <LoaderCircle className="animate-spin" />}{t('dns.test')}</Button>
       </div>
       <section>
