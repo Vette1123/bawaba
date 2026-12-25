@@ -4,7 +4,7 @@
   "description": "Control panel for WE (Telecom Egypt) home routers: block, pause and limit devices, find the fastest DNS on your line, fix slow Wi-Fi, use it from your phone, and let Claude debug it over MCP.",
   "license": "MIT",
   "author": "Mohamed Gado (https://www.mohamedgado.com)",
-  "homepage": "https://vette1123.github.io/bawaba/",
+  "homepage": "https://bawaba.mohamedgado.com/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Vette1123/bawaba.git"
