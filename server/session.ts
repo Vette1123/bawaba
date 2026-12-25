@@ -57,10 +57,19 @@ export const savedRouters = () => db.prepare('SELECT * FROM routers ORDER BY las
 /** The router said no to the saved password: it changed, or on some models someone else was signed in. */
 export const refused = (id: string) => setting.get(`refused:${id}`, false)
 
+/** Bawaba has no way to sign in to this model, so nobody is asked for its password. */
+export const unsupported = (id: string) => setting.get(`unsupported:${id}`, false)
+
 /** The saved router that is really the one at this address. One saved before Bawaba kept hardware addresses still counts. */
 export function sameRouter<R extends Pick<SavedRouter, 'host' | 'family' | 'mac'>>(rows: R[], host: string, family: string, mac: string | null): R | undefined {
   const here = rows.filter((r) => r.host === host && r.family === family)
   return here.find((r) => mac && r.mac === mac) ?? here.find((r) => !mac || !r.mac)
+}
+
+/** The entry this router had while it was only watched. A phone cannot read hardware addresses, so there one without an address counts. */
+export function watchedBefore<R extends Pick<SavedRouter, 'host' | 'family' | 'mac'>>(rows: R[], host: string, mac: string | null): R | undefined {
+  const was = sameRouter(rows, host, 'any', mac)
+  return mac || !was?.mac ? was : undefined
 }
 
 class Session {
@@ -125,9 +134,11 @@ class Session {
   async locate(host: string, watch: boolean, id?: string) {
     const want = id ? routerRow(id) : undefined
     // Nothing is sent to a router that is only watched, so its model does not have to be found out again.
-    const found = watch && want?.family === 'any' ? { family: 'any', model: want.model, secure: false } : await identify(host).catch((e: RouterError) => {
+    // One that could not be signed in to is asked again: a newer Bawaba may know it.
+    let cannot: boolean | undefined
+    const found = watch && want?.family === 'any' && !unsupported(want.id) ? { family: 'any', model: want.model, secure: false } : await identify(host).then((f) => { cannot = f.family === 'any'; return f }, (e: RouterError) => {
       if (!watch || e.code !== 'unreachable') throw e
-      return { family: 'any', model: 'Router', secure: false } // no web page, but still the way to the internet
+      return { family: 'any', model: want?.model ?? 'Router', secure: false } // no web page, but still the way to the internet
     })
     if (watch) found.family = 'any'
     const hardware = await this.hardware(host), mac = hardware?.slice(4) ?? null
@@ -136,12 +147,12 @@ class Session {
       throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: want.id, name: want.name ?? want.model })
     }
     if (!watch && found.family === 'any') throw new RouterError('unsupported', 'Bawaba cannot sign in to this router yet.')
-    return { found, hardware, mac, known: want ?? sameRouter(savedRouters(), host, found.family, mac) }
+    return { found, cannot, hardware, mac, known: want ?? sameRouter(savedRouters(), host, found.family, mac) }
   }
 
   /** Without `creds` Bawaba only watches from this Mac, and nothing on the router is read or changed. */
   async #connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string }) {
-    const { found, hardware, mac, known } = await this.locate(host, !creds, as.id)
+    const { found, cannot, hardware, mac, known } = await this.locate(host, !creds, as.id)
     const id = known?.id ?? `${found.family}@${host}${mac ? `#${mac}` : ''}`
     let pin = known?.pin ?? undefined
     pin = creds ? pinFor(pin, found.secure, hardware ?? whenUnsure(pin)) : hardware ?? undefined
@@ -157,7 +168,7 @@ class Session {
     // Only now, so a switch that fails leaves the present router and its pauses as they were.
     await (this.router && (this.router.id !== id || !creds) ? this.beforeLeaving(() => this.disconnect()) : this.disconnect())
     // Watched without a password until now: its names and history carry on under the real entry.
-    const watched = creds && mac ? routerRow(`any@${host}#${mac}`) : undefined
+    const watched = creds ? watchedBefore(savedRouters(), host, mac) : undefined
     if (watched) {
       for (const t of ['devices', 'usage', 'events', 'runs', 'health']) {
         db.prepare(`UPDATE OR IGNORE ${t} SET router = ? WHERE router = ?`).run(id, watched.id)
@@ -169,6 +180,7 @@ class Session {
       ON CONFLICT (id) DO UPDATE SET model = excluded.model, pin = excluded.pin, username = excluded.username, last_used = excluded.last_used,
         name = coalesce(excluded.name, name), mac = coalesce(excluded.mac, mac)`)
       .run(id, host, found.family, found.model, pin ?? null, creds?.username ?? null, Date.now(), as.name || known?.name || watched?.name || null, mac)
+    if (cannot !== undefined) setting.set(`unsupported:${id}`, cannot)
     this.driver = driver
     this.router = routerRow(id)!
     this.#last = null
@@ -214,7 +226,7 @@ class Session {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
     for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
-    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'last']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
+    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'unsupported', 'last']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }
 

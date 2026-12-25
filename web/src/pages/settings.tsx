@@ -13,7 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { APP, get, post, refresh, SITE } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
-import { go } from '@/lib/route'
+import { openDetail } from '@/lib/route'
 import type { Lang } from '@/lib/say'
 
 function Snippet({ label, code }: { label: string; code: string }) {
@@ -102,7 +102,7 @@ export function Settings({ state, snapshot }: ViewProps) {
           </div>
         </Section>
 
-        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => go('connect')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t(state.routers.find((r) => r.id === state.active)?.family === 'any' ? 'set.unwatch' : 'set.signout')}</Button></>}>
+        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => openDetail('connect', 'new')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t(state.routers.find((r) => r.id === state.active)?.family === 'any' ? 'set.unwatch' : 'set.signout')}</Button></>}>
           <RouterList state={state} lost={!!snapshot?.error} />
         </Section>
       </div>

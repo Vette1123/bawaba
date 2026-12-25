@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
 import { cn } from 'cn'
 import { Confirm, Failure, Loading, Page, Section, signalLevel, useAct } from '@/components/bits'
+import { NeedsPassword } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -173,6 +174,7 @@ export function Wifi({ snapshot }: ViewProps) {
   const wifi = useCall<WifiNetwork[]>('wifi', caps.includes('wifi'))
   return (
     <Page title={t('nav.wifi')}>
+      <NeedsPassword what="wifi" />
       {caps.includes('wifi') && (wifi.error ? <Failure error={wifi.error} retry={() => void wifi.refetch()} /> : wifi.data
         ? <div className="grid items-stretch gap-5 lg:grid-cols-2">{wifi.data.map((n) => <Network key={`${n.id}:${JSON.stringify(n)}`} network={n} canSet={caps.includes('setWifi')} />)}</div>
         : <Loading rows={6} />)}

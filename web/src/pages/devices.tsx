@@ -1,6 +1,6 @@
 import { Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Confirm, Loading, Page, SignalBars, useAct } from '@/components/bits'
+import { Confirm, Loading, Notice, Page, SignalBars, useAct } from '@/components/bits'
 import { DeviceName, DeviceSheet, InternetControl, isOff, RandomMac, useNameOf } from '@/components/device'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
@@ -71,10 +71,9 @@ export function Devices({ snapshot }: ViewProps) {
         </div>
       )}
       {first && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brass/50 bg-brass-soft px-4 py-3">
-          <p className="min-w-0 break-words">{t('dev.first.banner', { name: nameOf(first), time: duration(Math.max(60, (snapshot.priority!.until - Date.now()) / 1000)), n: snapshot.priority!.mbps })}</p>
-          <Button variant="outline" size="sm" disabled={endFirst.isPending} onClick={() => endFirst.mutate()}>{t('dev.first.stop')}</Button>
-        </div>
+        <Notice action={<Button variant="outline" size="sm" disabled={endFirst.isPending} onClick={() => endFirst.mutate()}>{t('dev.first.stop')}</Button>}>
+          {t('dev.first.banner', { name: nameOf(first), time: duration(Math.max(60, (snapshot.priority!.until - Date.now()) / 1000)), n: snapshot.priority!.mbps })}
+        </Notice>
       )}
       {waiting.length > 0 && (
         <section aria-labelledby="door-title" className="rounded-lg border border-brass/50 bg-brass-soft px-4">
@@ -93,10 +92,9 @@ export function Devices({ snapshot }: ViewProps) {
         </section>
       )}
       {fresh.length > 0 && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brass/50 bg-brass-soft px-4 py-3">
-          <p className="min-w-0 break-words">{t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d)).join(', ') })}</p>
-          <Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(undefined)}>{t('dev.new.ok')}</Button>
-        </div>
+        <Notice action={<Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(undefined)}>{t('dev.new.ok')}</Button>}>
+          {t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d)).join(', ') })}
+        </Notice>
       )}
 
       {groups.length > 0 && canBlock && (

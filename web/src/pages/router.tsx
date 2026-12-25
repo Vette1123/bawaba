@@ -1,6 +1,7 @@
 import { ArrowRight, ChevronDown, ExternalLink } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Confirm, Facts, Failure, Loading, Page, Section, useAct } from '@/components/bits'
+import { NeedsPassword } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -12,7 +13,6 @@ import { APP, call, DEMO, refresh, useCall, type LanSettings, type PortForward, 
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
-import { go } from '@/lib/route'
 import { DmzHost, DynamicName, useChange } from './router-more.tsx'
 
 type Caps = { has: (c: string) => boolean }
@@ -164,9 +164,10 @@ export function Router({ state, snapshot: s }: ViewProps) {
   const i = s.info
   return (
     <Page title={t('nav.router')}>
+      <NeedsPassword what="rt" />
       <div className="grid grid-cols-1 gap-x-14 gap-y-12 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-12">
-          <Section title={t('rt.info')} hint={!['huawei-ont', 'any'].includes(s.router.family) && <>{t('rt.untried')} <a className="underline" href="https://github.com/Vette1123/bawaba/issues/new?title=Router%20report" target="_blank" rel="noreferrer">{t('rt.untried.tell')}</a></>}>
+          <Section title={t('rt.info')} actions={s.router.family === 'any' && <Button variant="outline" asChild><a href={`http://${s.router.host}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />{t('routers.page')}</a></Button>} hint={!['huawei-ont', 'any'].includes(s.router.family) && <>{t('rt.untried')} <a className="underline" href="https://github.com/Vette1123/bawaba/issues/new?title=Router%20report" target="_blank" rel="noreferrer">{t('rt.untried.tell')}</a></>}>
             <Facts className="border-y" rows={[
               [t('rt.hardware'), <span className="ltr">{[i?.vendor, i?.model || s.router.model, i?.hardware].filter(Boolean).join(' ')}</span>],
               [t('rt.firmware'), i?.firmware && <span className="ltr">{i.firmware}</span>],
@@ -188,14 +189,6 @@ export function Router({ state, snapshot: s }: ViewProps) {
           {caps.has('blockedSites') && <Sites canSet={caps.has('setSiteBlocked')} />}
         </div>
       </div>
-      {s.router.family === 'any' && (
-        <Section title={t('rt.watch')} hint={t('rt.watch.hint')}>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => go('connect')}>{t('rt.watch.sign')}</Button>
-            <Button variant="outline" asChild><a href={`http://${s.router.host}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />{t('routers.page')}</a></Button>
-          </div>
-        </Section>
-      )}
       {caps.has('native') && !DEMO && !AWAY && (
         <Section
           title={t('rt.native')} hint={t('rt.native.hint')}

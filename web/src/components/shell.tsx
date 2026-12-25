@@ -1,4 +1,4 @@
-import { Activity, BookOpen, House, Menu, Router as RouterIcon, ScrollText, Settings2, Signal, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
+import { Activity, BookOpen, House, KeyRound, Menu, MonitorSmartphone, ScrollText, Settings2, Signal, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { contact } from '@/components/bits'
@@ -8,21 +8,21 @@ import { APK, APP, DEMO, PLAY, useGet, useLive, type AppState, type AssistantSta
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
-import { href, type Page } from '@/lib/route'
+import { askPassword, href, type Page } from '@/lib/route'
 import { Mark } from './mark.tsx'
-import { RouterSwitcher } from './routers.tsx'
+import { RouterSwitcher, useWatching } from './routers.tsx'
 
 export interface ViewProps { state: AppState; snapshot: Snapshot | null }
 
 /** `?demo&bare` hides the demo notice, for README pictures and the film. */
 const BARE = new URLSearchParams(location.search).has('bare')
 
-/** Within reach of a thumb. The rest is behind More. */
 /** The phone header has room for three words. */
 const SHORT: Partial<Record<Key, Key>> = { 'home.router_busy': 'home.router_busy.short', 'home.router_error': 'home.router_error.short' }
-const TABS: [Page, LucideIcon][] = [['home', House], ['devices', RouterIcon], ['assistant', Sparkles], ['wifi', Wifi]]
+/** Within reach of a thumb. The rest is behind More. */
+const TABS: [Page, LucideIcon][] = [['home', House], ['devices', MonitorSmartphone], ['assistant', Sparkles], ['wifi', Wifi]]
 const NAV: [Page, LucideIcon][][] = [
-  [['home', House], ['assistant', Sparkles], ['devices', RouterIcon], ['dns', Waypoints], ['wifi', Wifi], ['sim', Signal], ['usage', Activity], ['tools', Wrench]],
+  [['home', House], ['assistant', Sparkles], ['devices', MonitorSmartphone], ['dns', Waypoints], ['wifi', Wifi], ['sim', Signal], ['usage', Activity], ['tools', Wrench]],
   [['router', SlidersHorizontal], ['log', ScrollText], ['guide', BookOpen], ['settings', Settings2]],
 ]
 
@@ -122,7 +122,8 @@ function RouterLine({ state, snapshot, onGo }: { state: AppState; snapshot: Snap
 }
 
 export function Shell({ state, snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
-  const { t, ago, lang } = useI18n()
+  const { t, lang } = useI18n()
+  const watching = useWatching() === 'password'
   const online = useLive('online'), site = lang === 'ar' ? '/ar/' : '/'
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
@@ -134,7 +135,11 @@ export function Shell({ state, snapshot, route, children }: ViewProps & { route:
       </aside>
       <header className="sticky top-0 z-20 flex min-h-[calc(3.25rem+env(safe-area-inset-top))] items-center justify-between gap-4 bg-door px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] text-door-foreground [--ring:var(--door-brass)] lg:hidden">
         <Brand />
-        {snapshot && <span dir="auto" className={cn('min-w-0 truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(SHORT[contact(snapshot.error)] ?? contact(snapshot.error)) : snapshot.router.name ?? t('app.updated', { time: ago(snapshot.at) })}</span>}
+        {snapshot && (
+          <RouterSwitcher state={state} className="min-h-11 w-auto gap-1.5">
+            <span dir="auto" className={cn('block truncate text-sm', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(SHORT[contact(snapshot.error)] ?? contact(snapshot.error)) : snapshot.router.name ?? snapshot.router.model}</span>
+          </RouterSwitcher>
+        )}
       </header>
       <div className="min-w-0">
         {DEMO && APP && !BARE && (
@@ -153,10 +158,13 @@ export function Shell({ state, snapshot, route, children }: ViewProps & { route:
           </div>
         )}
         {online === false && <p role="alert" className="bg-destructive/12 px-4 py-2 text-center text-sm">{t(AWAY ? 'app.unreachable' : 'app.offline')}</p>}
-        {snapshot?.router.family === 'any' && !['router', 'settings', 'guide', 'log'].includes(route) && (
-          <p className="flex flex-wrap items-center justify-center gap-x-3 border-b bg-secondary px-4 py-2 text-center text-sm">
-            {t('app.watching')} <a className="-my-2 inline-flex min-h-11 items-center font-medium underline" href={href('connect')}>{t('rt.watch.sign')}</a>
-          </p>
+        {watching && !['router', 'wifi', 'settings', 'guide', 'log'].includes(route) && (
+          <div className="border-b bg-secondary text-sm">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 px-[max(1rem,env(safe-area-inset-left))] py-1.5 sm:px-8">
+              <p>{t('app.watching')}</p>
+              <Button variant="ghost" className="-me-2.5 h-11 lg:h-9" onClick={() => askPassword()}><KeyRound aria-hidden />{t('rt.watch.sign')}</Button>
+            </div>
+          </div>
         )}
         <main className="mx-auto max-w-6xl px-[max(1rem,env(safe-area-inset-left))] pt-6 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] sm:px-8 lg:pt-10 lg:pb-20">{children}</main>
       </div>

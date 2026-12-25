@@ -13,7 +13,7 @@ import { shareReport } from './report.ts'
 import { auto } from './autosign.ts'
 import { appRoot, authenticate } from './os.ts'
 import { FILTERS } from './dns-filters.ts'
-import { emit, gatewayIp, hardwarePin, refused, runJobs, savedRouters, session } from './session.ts'
+import { emit, gatewayIp, hardwarePin, refused, runJobs, savedRouters, session, unsupported } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
 import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
 import { speedTest, type SpeedResult } from './tools/speed.ts'
@@ -35,7 +35,7 @@ async function routers(gateway: string | null) {
   // A phone can need over a second to recognise the router. The first screen does not wait: until then the address decides.
   const pin = gateway && (await Promise.race([hardwarePin(gateway), new Promise<undefined>((r) => { setTimeout(r, 60) })]))
   const mac = pin === undefined ? pin : pin?.slice(4) || null
-  return Promise.all(savedRouters().map(async ({ pin: _pin, mac: own, ...r }) => ({ ...r, here: r.host === gateway && (!own || mac === undefined || own === mac), saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id) })))
+  return Promise.all(savedRouters().map(async ({ pin: _pin, mac: own, ...r }) => ({ ...r, here: r.host === gateway && (!own || mac === undefined || own === mac), saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id), unsupported: unsupported(r.id) })))
 }
 
 export const api: Record<string, Handler> = {

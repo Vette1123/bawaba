@@ -163,7 +163,7 @@ Open Devices, tap the device, and choose to block it, pause it for a while, or c
 
 ### Where is the router password?
 
-On the sticker under the router, unless someone changed it. Without it, choose "Go on without the password": Bawaba still lists the devices, watches the line, and runs the DNS and speed tests.
+On the sticker under the router, unless someone changed it. Without it, choose "Go on without the password": Bawaba still lists the devices, watches the line, and runs the DNS and speed tests. You can type it later from any page with "Enter the password".
 
 ### Can the website control my router without installing anything?
 

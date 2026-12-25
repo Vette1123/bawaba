@@ -1,16 +1,18 @@
-import { Check, ChevronsUpDown, ExternalLink, Fingerprint, LoaderCircle, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useState, type FormEvent, type ReactNode } from 'react'
-import { Confirm, CopyButton, useAct } from '@/components/bits'
+import { cn } from 'cn'
+import { Check, ChevronsUpDown, ExternalLink, Fingerprint, KeyRound, LoaderCircle, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useState, type ComponentProps, type FormEvent, type ReactNode } from 'react'
+import { Confirm, CopyButton, Notice, useAct } from '@/components/bits'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { post, refresh, type AppState } from '@/lib/api'
+import { post, refresh, useGet, type AppState } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import type { Key } from '@/lib/dict'
 import { AWAY } from '@/lib/pwa'
-import { go } from '@/lib/route'
+import { askPassword, go, openDetail } from '@/lib/route'
 
 export type Saved = AppState['routers'][number]
 export const routerName = (r: { name: string | null; model: string }) => r.name ?? r.model
@@ -21,13 +23,38 @@ export function useSwitch() {
   return useAct(async (r: Saved) => { await post('/connect-saved', { id: r.id }); await refresh('/') }, (r) => (r.family === 'any' ? t('e.watching') : t('routers.now', { name: routerName(r) })))
 }
 
-/** The router in use, and one tap to any other. `onGo` closes the sheet it was opened from. */
-export function RouterSwitcher({ state, onGo, children }: { state: AppState; onGo?: () => void; children: ReactNode }) {
+/** Only watched: `password` when typing it would change that, `unsupported` when Bawaba cannot sign in to this model. */
+export function useWatching() {
+  const { data: s } = useGet<AppState>('/state')
+  const r = s?.routers.find((x) => x.id === s.active)
+  return r?.family !== 'any' ? null : r.unsupported ? 'unsupported' : 'password'
+}
+
+export function AskSupport({ model, ...rest }: { model?: string } & ComponentProps<'a'>) {
   const { t } = useI18n()
+  const { data: s } = useGet<AppState>('/state')
+  const known = model ?? s?.routers.find((x) => x.id === s.active)?.model ?? 'Router'
+  return <a target="_blank" rel="noreferrer" href={`https://github.com/Vette1123/bawaba/issues/new?title=${encodeURIComponent(`Router support: ${known === 'Router' ? '(model)' : known}`)}`} {...rest}>{t('connect.ask')}</a>
+}
+
+/** Where a page has less to offer because Bawaba only watches: what the password brings, and the way to type it. */
+export function NeedsPassword({ what }: { what: 'wifi' | 'dev' | 'rt' }) {
+  const { t } = useI18n()
+  const watching = useWatching()
+  if (watching === 'unsupported' && what === 'rt') return <Notice title={t('rt.unsupported')} action={<Button variant="outline" className="h-11 px-4 lg:h-9" asChild><AskSupport /></Button>}>{t('rt.unsupported.hint')}</Notice>
+  if (watching !== 'password') return null
+  const [title, hint] = ({ wifi: ['wifi.locked', 'wifi.locked.hint'], dev: ['dev.locked', 'dev.locked.hint'], rt: ['rt.watch', 'rt.watch.hint'] } satisfies Record<string, [Key, Key]>)[what]
+  return <Notice title={t(title!)} action={<Button className="h-11 px-4 lg:h-9" onClick={() => askPassword()}><KeyRound aria-hidden />{t('rt.watch.sign')}</Button>}>{t(hint!)}</Notice>
+}
+
+/** The router in use, and one tap to any other. `onGo` closes the sheet it was opened from. */
+export function RouterSwitcher({ state, onGo, children, className }: { state: AppState; onGo?: () => void; children: ReactNode; className?: string }) {
+  const { t } = useI18n()
+  const watching = useWatching() === 'password'
   const move = useSwitch()
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="group flex w-full min-w-0 items-center gap-3 rounded-sm text-start" disabled={move.isPending}>
+      <DropdownMenuTrigger className={cn('group flex w-full min-w-0 items-center gap-3 rounded-sm text-start', className)} disabled={move.isPending}>
         <span className="min-w-0 flex-1">{children}</span>
         {move.isPending ? <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden /> : <ChevronsUpDown className="size-4 shrink-0 opacity-60 group-hover:opacity-100" aria-hidden />}
       </DropdownMenuTrigger>
@@ -43,7 +70,8 @@ export function RouterSwitcher({ state, onGo, children }: { state: AppState; onG
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
-        <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { go('connect'); onGo?.() }}><Plus aria-hidden />{t('routers.add')}</DropdownMenuItem>
+        {watching && <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { askPassword(); onGo?.() }}><KeyRound aria-hidden />{t('rt.watch.sign')}</DropdownMenuItem>}
+        <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { openDetail('connect', 'new'); onGo?.() }}><Plus aria-hidden />{t('routers.add')}</DropdownMenuItem>
         <DropdownMenuItem className="min-h-11 gap-3" onSelect={() => { go('settings'); onGo?.() }}><Pencil aria-hidden />{t('routers.manage')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -124,7 +152,8 @@ export function RouterList({ state, lost }: { state: AppState; lost: boolean }) 
               </p>
             </div>
             <div className="ms-auto flex shrink-0 items-center gap-1">
-              {r.id !== state.active && r.saved && !r.refused && <Button variant="outline" size="sm" disabled={move.isPending} onClick={() => move.mutate(r)}>{t('connect.go')}</Button>}
+              {r.here && r.family === 'any' && !r.unsupported && <Button variant="outline" size="sm" onClick={() => askPassword(r.id)}>{t('connect.go')}</Button>}
+              {r.id !== state.active && r.saved && !r.refused && r.family !== 'any' && <Button variant="outline" size="sm" disabled={move.isPending} onClick={() => move.mutate(r)}>{t('connect.go')}</Button>}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={t('routers.more', { name: routerName(r) })}><MoreHorizontal /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">

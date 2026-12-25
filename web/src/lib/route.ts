@@ -21,4 +21,8 @@ const detail = () => parts()[1] || null
 export const useDetail = () => useSyncExternalStore(listen, detail, detail)
 let pushed = false
 export const openDetail = (p: Route, id: string) => { pushed = true; location.hash = `${href(p)}/${id}` }
+let from: Page = 'home'
+/** Off to type the password of the router in use, or of the one with this `id`. `goBack` returns to the page that asked for it. */
+export const askPassword = (id?: string) => { const p = read(); if (p !== 'mini' && p !== 'connect') from = p; if (id) openDetail('connect', id); else go('connect') }
+export const goBack = () => { go(from); from = 'home' }
 export const closeDetail = (p: Route) => { if (pushed) history.back(); else location.replace(href(p)); pushed = false }

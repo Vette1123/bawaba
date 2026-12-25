@@ -6,8 +6,8 @@ import { createElement as h, type ComponentType, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
-// The real screens, drawn to text without a browser.
-Object.assign(globalThis, { location: new URL('http://localhost/'), localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
+// The real screens, drawn to text without a browser. In English, whatever language this computer is in.
+Object.assign(globalThis, { location: new URL('http://localhost/'), localStorage: { getItem: (k: string) => (k === 'lang' ? 'en' : null), setItem() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
 const serve = (define = {}) => createServer({ define, configFile: join(import.meta.dirname, '../vite.config.ts'), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } })
 const vite = await serve()
 after(() => vite.close())
@@ -55,6 +55,28 @@ test('the form for another router is in the address, so the back button can clos
   assert.doesNotMatch(at('#/home'), /id="pw"/)
   assert.match(at('#/connect/new'), /id="pw"/)
   location.hash = ''
+})
+
+test('a router watched without a password always has a way to type it', async () => {
+  const { Connect } = await load('pages/connect.tsx')
+  const { NeedsPassword } = await load('components/routers.tsx')
+  const router = (id: string, family: string, more = {}) => ({ id, host: '192.168.1.1', family, model: 'DN8245V-56', name: null, username: null, here: true, saved: true, refused: false, last_used: Date.now(), ...more })
+  const at = (hash: string, active: string | null, ...routers: object[]) => { location.hash = hash; return draw(h(Connect, { state: { active, gateway: '192.168.1.1', auto: null, settings: {}, routers } })) }
+  const watched = router('any@192.168.1.1#aa:1', 'any')
+  // Still watching, signed out, or opened from the list of routers.
+  for (const [hash, active] of [['#/connect', watched.id], ['#/home', null], [`#/connect/${watched.id}`, watched.id]] as const) assert.match(at(hash, active, watched), /id="pw"/, hash)
+  // Known with its password as well: the field, the saved password next to it, and one row once nobody watches.
+  const real = router('huawei-ont@192.168.1.1', 'huawei-ont', { name: 'Home' })
+  assert.match(at('#/connect', watched.id, watched, real), /Sign in to .*Home.*id="pw".*Use the saved password/)
+  assert.equal(at('#/connect', null, watched, real).match(/<li/g)?.length, 1)
+  // The address of a router that was forgotten since opens the list, not an empty form.
+  assert.doesNotMatch(at('#/connect/gone', null, router('huawei-ont@192.168.1.1', 'huawei-ont')), /id="pw"/)
+  location.hash = ''
+  const notice = (what: string, more = {}) => { queryClient.setQueryData(['/state'], { active: watched.id, routers: [{ ...watched, ...more }] }); return draw(h(NeedsPassword, { what })) }
+  assert.match(notice('wifi'), /Enter the password/)
+  // No password can open a model Bawaba does not know, so none is asked for.
+  assert.equal(notice('wifi', { unsupported: true }), '')
+  assert.match(notice('rt', { unsupported: true }), /cannot sign in to this model yet/)
 })
 
 test('the app shows every screen with made-up data to someone without a router, and the website keeps its own demo', async () => {

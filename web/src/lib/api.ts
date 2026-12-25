@@ -127,7 +127,7 @@ export interface AppState {
   auto: import('../../../server/autosign.ts').AutoStatus | null
   gateway: string | null
   nativeKey: string
-  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number; /** This Mac is on it now. */ here: boolean; /** Its password is in the Keychain. */ saved: boolean; /** The router said no to it last time. */ refused: boolean }[]
+  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number; /** This Mac is on it now. */ here: boolean; /** Its password is in the Keychain. */ saved: boolean; /** The router said no to it last time. */ refused: boolean; /** Bawaba cannot sign in to this model. */ unsupported?: boolean }[]
   supported: { id: string; models: string[] }[]
   settings: {
     notifications: boolean; appLock: boolean; dnsFilters: DnsFilter[]; autopilot: import('../../../server/diagnose.ts').Autopilot

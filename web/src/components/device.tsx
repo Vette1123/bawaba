@@ -2,6 +2,7 @@ import { Camera, ChevronDown, Gamepad2, Laptop, MonitorSmartphone, Printer, Smar
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { cn } from 'cn'
 import { Facts, SignalBars, useAct } from './bits.tsx'
+import { NeedsPassword } from './routers.tsx'
 import { HoursFields, toMin, useDay, type Hours } from '@/components/hours'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -245,6 +246,7 @@ function Detail({ device: d, snapshot }: { device: DeviceView; snapshot: Snapsho
         <SheetDescription>{d.online ? t('dev.filter.online') : t('dev.offline', { time: ago(d.lastSeen || d.firstSeen) })}</SheetDescription>
       </SheetHeader>
       <div className="flex flex-col gap-7 px-4 pt-2 pb-8">
+        {!isMine(d) && <NeedsPassword what="dev" />}
         {canBlock && (
           <section>
             <div className="flex items-center justify-between gap-3"><h3>{t('dev.col.internet')}</h3><InternetControl devices={[d]} name={shown} canBlock /></div>

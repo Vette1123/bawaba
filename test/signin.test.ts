@@ -13,7 +13,7 @@ const { call } = await import('../server/calls.ts')
 const { db, setting } = await import('../server/db.ts')
 const { api } = await import('../server/api.ts')
 const { RouterError } = await import('../server/drivers/types.ts')
-const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session, wake } = await import('../server/session.ts')
+const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session, wake, watchedBefore } = await import('../server/session.ts')
 const { autoSignIn } = await import('../server/autosign.ts')
 const { ownIps } = await import('../server/os.ts')
 const { dnsFilters } = await import('../server/assistant.ts')
@@ -491,4 +491,15 @@ test('the log keeps offline schedules, and says when the router answers again', 
   session.driver!.devices = devices
   await session.poll(); await session.poll()
   assert.deepEqual(lines().slice(3).map(([kind]) => kind), ['router_error', 'router_back'])
+})
+
+test('the password joins the entry from before it, also on a phone that cannot read hardware addresses', () => {
+  const row = (id: string, family: string, host: string, mac: string | null) => ({ id, family, host, mac })
+  const home = row('home', 'any', '192.168.1.1', 'aa:1'), phone = row('phone', 'any', '192.168.1.1', null), real = row('real', 'zte', '192.168.1.1', 'aa:1')
+  assert.equal(watchedBefore([real, home], '192.168.1.1', 'aa:1')?.id, 'home')
+  assert.equal(watchedBefore([real, phone], '192.168.1.1', null)?.id, 'phone')
+  // Another home can use the same address, and its history stays its own.
+  assert.equal(watchedBefore([home], '192.168.1.1', 'bb:2'), undefined)
+  assert.equal(watchedBefore([home], '192.168.1.1', null), undefined)
+  assert.equal(watchedBefore([home], '192.168.8.1', 'aa:1'), undefined)
 })

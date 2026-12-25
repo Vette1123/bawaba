@@ -7,8 +7,9 @@ import { ApiError } from './api.ts'
  */
 const q = new URLSearchParams(location.search)
 const WORST = q.get('demo') === 'worst'
-/** `?demo=sim` is a 4G router, `?demo=watch` is any router without its password. */
-const SIM = q.get('demo') === 'sim' || WORST, WATCH = q.get('demo') === 'watch'
+/** `?demo=sim` is a 4G router, `?demo=watch` is any router without its password, also as `?demo=worst&watch`. */
+const SIM = q.get('demo') === 'sim' || WORST
+let WATCH = q.get('demo') === 'watch' || q.has('watch')
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 const start = Date.now()
 const wait = (ms: number) => new Promise((r) => setTimeout(r, q.has('fast') ? ms / 20 : ms))
@@ -121,15 +122,16 @@ const GOOD: Finding[] = [
   { id: 'wifi_channel_good', key: 'ch5', area: 'wifi', level: 'good', data: { ssid: wifi[0]!.ssid, from: 36, band: '5' } },
 ]
 const score = (f: Finding[]) => Math.max(0, 100 - f.reduce((n, x) => n + { urgent: 30, fix: 10, tip: 3, good: 0 }[x.level], 0))
-let findings = WORST ? [{ id: 'check_offline', key: 'off', area: 'line', level: 'urgent', data: {} } as Finding, ...FIX, ...GOOD] : WATCH ? [FIX[3]!, { id: 'dns_good', key: 'dns', area: 'dns', level: 'good', data: { to: 'Router automatic', toMs: 67 } } as Finding] : [...FIX, ...GOOD]
+const found = () => (WORST ? [{ id: 'check_offline', key: 'off', area: 'line', level: 'urgent', data: {} } as Finding, ...FIX, ...GOOD] : WATCH ? [FIX[3]!, { id: 'dns_good', key: 'dns', area: 'dns', level: 'good', data: { to: 'Router automatic', toMs: 67 } } as Finding] : [...FIX, ...GOOD])
+let findings = found()
 let history: AssistantState['history'] = WATCH ? [] : [{ id: 1, at: start - 2 * DAY, finding: 'remote_access_on', by: 'assistant', data: {}, result: 'applied', canUndo: true }]
 let checkedAt = start - 3 * HOUR
 const report = () => ({ at: checkedAt, score: score(findings), findings, dns: results })
 
 const app: AppState = {
-  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'signing', 'refused', 'routers'].includes(q.get('screen') ?? '') ? null : 'demo',
-  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : null, gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [
-    { id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: 'Home', username: 'admin', last_used: start - HOUR, here: true, saved: true, refused: false },
+  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'missing', 'signing', 'refused', 'routers'].includes(q.get('screen') ?? '') ? null : 'demo',
+  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : null, gateway: '192.168.1.1', nativeKey: '', routers: ['connect', 'missing'].includes(q.get('screen') ?? '') ? [] : [
+    { id: 'demo', host: '192.168.1.1', family: WATCH ? 'any' : 'huawei-ont', model: 'DN8245V-56', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase-on-the-second-floor' : 'Home', username: 'admin', last_used: start - HOUR, here: true, saved: true, refused: false, unsupported: q.has('unsupported') },
     { id: 'shop', host: '192.168.1.1', family: 'zte', model: 'ZXHN H188A', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase' : 'Shop', username: 'admin', last_used: start - 3 * DAY, here: false, saved: true, refused: WORST },
     { id: 'family', host: '192.168.8.1', family: 'huawei-lte', model: 'B315s-608', name: WORST ? null : 'Family house', username: 'admin', last_used: start - 20 * DAY, here: false, saved: false, refused: false },
   ],
@@ -192,8 +194,14 @@ const calls: Record<string, (a: Body) => unknown> = {
 let macDns: string[] = WORST ? ['2606:4700:4700:0000:0000:0000:0000:1111', '2606:4700:4700:0000:0000:0000:0000:1001'] : []
 const routes: Record<string, (b: Body, p: URLSearchParams) => unknown> = {
   'GET /state': () => { if (q.get('screen') === 'pair') throw new ApiError('unpaired', ''); return { ...app, settings: { ...app.settings } } },
-  'POST /identify': () => wait(500).then(() => ({ family: 'huawei-ont', model: 'DN8245V-56' })),
-  'POST /connect': () => { throw new ApiError('bad_credentials', '', { attemptsLeft: 2 }) },
+  'POST /identify': () => wait(500).then(() => { if (q.get('screen') === 'missing') throw new ApiError('unreachable', ''); return { family: q.has('unsupported') ? 'any' : 'huawei-ont', model: 'DN8245V-56' } }),
+  'POST /connect': (b) => wait(700).then(() => {
+    if (!b.watch && !WATCH) throw new ApiError('bad_credentials', '', { attemptsLeft: 2 })
+    WATCH = !!b.watch
+    const here = { id: 'demo', host: '192.168.1.1', family: WATCH ? 'any' : 'huawei-ont', model: 'DN8245V-56', name: (b.name as string) || null, username: 'admin', last_used: Date.now(), here: true, saved: true, refused: false }
+    app.routers = [here, ...app.routers.filter((r) => r.id !== 'demo')]
+    app.active = 'demo'; findings = found(); send('snapshot', snapshot()); send('report', report())
+  }),
   'POST /connect-saved': (b) => wait(700).then(() => {
     const r = app.routers.find((x) => x.id === b.id)
     if (r?.here) app.active = 'demo'
