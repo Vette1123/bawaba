@@ -20,6 +20,8 @@ export function autoSignIn(on: {
   let place: string | null = null, next = 0, busy = false, status: AutoStatus | null = null
   return {
     status: () => status,
+    /** Still finding out which router this is. The first screen can already say so. */
+    looking: () => busy && !status && !on.current() && !on.signedOut(),
     async tick(): Promise<void> {
       if (busy) return
       busy = true

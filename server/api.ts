@@ -39,10 +39,10 @@ async function routers(gateway: string | null) {
 }
 
 export const api: Record<string, Handler> = {
-  'GET /state': async (_, who) => { const gateway = await gatewayIp(); return {
+  'GET /state': async (_, who) => { const gateway = await gatewayIp(), saved = await routers(gateway), near = saved.find((r) => r.here && r.saved && !r.refused); return {
     locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
     ...(!who.phone && appLock.locked ? {} : {
-      routers: await routers(gateway), active: session.router?.id ?? null, auto: auto.status(), gateway,
+      routers: saved, active: session.router?.id ?? null, auto: auto.status() ?? (near && auto.looking() ? { id: near.id, trying: true } : null), gateway,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
       settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), watch: setting.get('watch', true), isp: provider(), root: appRoot },
     }),

@@ -124,6 +124,8 @@ export function Connect({ state }: { state: AppState }) {
   const submit = (e: FormEvent) => { e.preventDefault(); if (!password) return pw.current?.focus(); signIn.mutate('form') }
   // No driver signs in to this one, or nothing with a page answers: this Mac can still look after the network itself.
   const watchOnly = found?.family === 'any' || (unreachable && host === state.gateway)
+  // With the keyboard open, the line at the top is out of sight, and both buttons are off.
+  const wrong = found === null && !watchOnly
 
   if (waiting) {
     return (
@@ -236,7 +238,7 @@ export function Connect({ state }: { state: AppState }) {
             <Button type="button" variant={watchOnly ? 'default' : 'outline'} size="lg" className="h-11 w-full" disabled={signIn.isPending || (!found && !watchOnly)} onClick={() => signIn.mutate('watch')}>
               {signIn.isPending && tried === 'watch' ? <LoaderCircle className="animate-spin" /> : <Eye aria-hidden />}{t('connect.watch')}
             </Button>
-            {err && tried === 'watch' ? <FieldError className="mt-2">{why}</FieldError> : <p className="mt-2 text-sm text-muted-foreground">{t('connect.watch.hint')}</p>}
+            {err && tried === 'watch' ? <FieldError className="mt-2">{why}</FieldError> : <p className="mt-2 text-sm text-muted-foreground">{wrong ? t('connect.nothing', { host }) : t('connect.watch.hint')}</p>}
             {found?.family === 'any' && (
               <p className="mt-3 text-sm">
                 <a className="font-medium underline underline-offset-4" target="_blank" rel="noreferrer" href={`https://github.com/Vette1123/bawaba/issues/new?title=${encodeURIComponent(`Router support: ${found.model === 'Router' ? '(model)' : found.model}`)}`}>{t('connect.ask')}</a>
