@@ -104,21 +104,23 @@ export function lanIp(): string | null {
   return mine.find((a) => net && a.startsWith(net)) ?? mine.find((a) => a.startsWith('192.168.')) ?? mine[0] ?? null
 }
 let bonjour = ''
+/** A certificate's title holds 64 characters, and a Mac's name can be longer. The full name is in subjectAltName. */
+export const certName = (name: string) => name.slice(0, 64)
 export const localName = () => (bonjour ||= `${execFileSync('/usr/sbin/scutil', ['--get', 'LocalHostName'], { timeout: 5000 }).toString().trim().toLowerCase()}.local`)
 
 /** An authority that can only vouch for home addresses, and a certificate for this Mac signed by it. */
-export function certificate(ip: string | null): { key: Buffer; cert: Buffer } {
+export function certificate(ip: string | null, name = localName()): { key: Buffer; cert: Buffer } {
   const caKey = file('phone-ca.key'), key = file('phone.key'), crt = file('phone.crt'), conf = file('phone.cnf')
   if (!existsSync(CA_FILE)) {
     newKey(caKey)
-    writeFileSync(conf, `[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ca\n[dn]\nCN=Bawaba (${localName()})\n[ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\nnameConstraints=critical,permitted;DNS:local,permitted;IP:192.168.0.0/255.255.0.0,permitted;IP:10.0.0.0/255.0.0.0,permitted;IP:172.16.0.0/255.240.0.0\n`)
+    writeFileSync(conf, `[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ca\n[dn]\nCN=${certName(`Bawaba (${name})`)}\n[ca]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\nnameConstraints=critical,permitted;DNS:local,permitted;IP:192.168.0.0/255.255.0.0,permitted;IP:10.0.0.0/255.0.0.0,permitted;IP:172.16.0.0/255.240.0.0\n`)
     ssl('req', '-new', '-x509', '-sha256', '-days', '3650', '-key', caKey, '-config', conf, '-out', CA_FILE)
   }
-  const names = `DNS:${localName()}${ip ? `,IP:${ip}` : ''}`
+  const names = `DNS:${name}${ip ? `,IP:${ip}` : ''}`
   const made = setting.get<{ names: string; at: number }>('phoneCert', { names: '', at: 0 })
   if (made.names !== names || Date.now() - made.at > 300 * 86_400_000 || !existsSync(crt)) {
     if (!existsSync(key)) newKey(key)
-    writeFileSync(conf, `[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=${localName()}\n[leaf]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=${names}\n`)
+    writeFileSync(conf, `[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=${certName(name)}\n[leaf]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=${names}\n`)
     ssl('req', '-new', '-sha256', '-key', key, '-config', conf, '-out', file('phone.csr'))
     ssl('x509', '-req', '-sha256', '-days', '390', '-in', file('phone.csr'), '-CA', CA_FILE, '-CAkey', caKey, '-set_serial', `0x${randomBytes(12).toString('hex')}`, '-extfile', conf, '-extensions', 'leaf', '-out', crt)
     setting.set('phoneCert', { names, at: Date.now() })
