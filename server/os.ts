@@ -3,6 +3,7 @@
  * web/src/phone/os.ts in place of this file and keychain.ts, so nothing else in server/ that the app uses may call the system.
  */
 import { execFile, execFileSync } from 'node:child_process'
+import { constants } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { chmodSync, mkdirSync } from 'node:fs'
 import http, { type IncomingHttpHeaders } from 'node:http'
@@ -68,14 +69,36 @@ export interface Sent {
 }
 export interface Got { status: number; headers: IncomingHttpHeaders; raw: Buffer }
 
+/**
+ * The last verified session per router and certificate. A home router needs over a second to agree on new keys and a few
+ * milliseconds to pick up old ones, and it closes the connection after every answer.
+ */
+const sessions = new Map<string, Buffer>()
+
 /** One request. The pin is checked before the body, which may carry the password, leaves this machine. */
-export function exchange(o: Sent): Promise<Got> {
+export async function exchange(o: Sent): Promise<Got> {
+  const key = `${o.host}:${o.port} ${o.pin}`
+  const known = o.secure && o.pin ? sessions.get(key) : undefined
+  if (!known) return attempt(o)
+  let sent = false
+  try {
+    return await attempt(o, known, () => { sent = true })
+  } catch (e) {
+    // A router that chokes on an old session, after a restart for example, gets a clean start. Nothing had reached it yet.
+    sessions.delete(key)
+    if (sent || (e as RouterError).code === 'cert_changed') throw e
+    return attempt(o)
+  }
+}
+
+function attempt(o: Sent, known?: Buffer, onSent?: () => void): Promise<Got> {
   return new Promise((resolve, reject) => {
     const lib = o.secure ? https : http
     const req = lib.request(
       {
         host: o.host, port: o.port, path: o.path, method: o.method, headers: o.headers, agent: false, insecureHTTPParser: true,
-        ...(o.secure ? { rejectUnauthorized: false, minVersion: 'TLSv1', ciphers: 'DEFAULT@SECLEVEL=0' } : {}),
+        // Old routers, the ZTE H-series among them, never learned safe renegotiation, and Node hangs up on them unless told otherwise.
+        ...(o.secure ? { rejectUnauthorized: false, minVersion: 'TLSv1', ciphers: 'DEFAULT@SECLEVEL=0', secureOptions: constants.SSL_OP_LEGACY_SERVER_CONNECT, session: known } : {}),
       },
       (res) => {
         const chunks: Buffer[] = []
@@ -85,12 +108,21 @@ export function exchange(o: Sent): Promise<Got> {
       },
     )
     if (o.secure) {
-      req.on('socket', (s) => s.once('secureConnect', () => {
-        const fp = (s as TLSSocket).getPeerCertificate().fingerprint256
-        if (fp && !o.pin) o.onPin(fp)
-        else if (fp && o.pin !== fp) req.destroy(new RouterError('cert_changed', 'The router certificate changed since the first connection.'))
-        if (!req.destroyed) req.end(o.body)
-      }))
+      let pin: string | undefined, fresh: Buffer | undefined
+      const keep = () => { if (pin && fresh) sessions.set(`${o.host}:${o.port} ${pin}`, fresh) }
+      req.on('socket', (s) => {
+        s.on('session', (x: Buffer) => { fresh = x; keep() })
+        s.once('secureConnect', () => {
+          const fp = (s as TLSSocket).getPeerCertificate().fingerprint256
+          if (fp && !o.pin) o.onPin(fp)
+          else if (fp && o.pin !== fp) req.destroy(new RouterError('cert_changed', 'The router certificate changed since the first connection.'))
+          if (req.destroyed) return
+          pin = fp ?? o.pin
+          keep()
+          onSent?.()
+          req.end(o.body)
+        })
+      })
     } else {
       req.end(o.body)
     }
