@@ -26,6 +26,7 @@ const host = (v: unknown) => {
 }
 const mac = (a: Args) => normMac(text(a.mac, 'Device'))
 const id = () => session.need().router.id
+const logSchedule = (what: 'add' | 'remove' | 'enable' | 'disable', m: string) => logEvent(id(), `schedule_${what}`, { mac: m, name: nameOf(m) })
 const target = async () => session.router?.host ?? (await gatewayIp()) ?? bad('No router found on this network.')
 let speeding: Promise<SpeedResult> | null = null
 
@@ -101,10 +102,18 @@ export const api: Record<string, Handler> = {
     const days = str(a.days, 'Days', 7)
     if (!/^[0-6]{1,7}$/.test(days)) bad('Pick at least one day.')
     db.prepare('INSERT INTO schedules (router, mac, days, start, stop) VALUES (?, ?, ?, ?, ?)').run(id(), mac(a), days, int(a.start, 'Start', 0, 1439), int(a.stop, 'End', 0, 1439))
+    logSchedule('add', mac(a))
     return session.poll().then(runJobs)
   },
-  'POST /schedule/toggle': (a) => { db.prepare('UPDATE schedules SET enabled = ? WHERE id = ? AND router = ?').run(bool(a.on, 'on') ? 1 : 0, int(a.id, 'Schedule', 1, 1e9), id()); return session.poll().then(runJobs) },
-  'POST /schedule/delete': (a) => { db.prepare('DELETE FROM schedules WHERE id = ? AND router = ?').run(int(a.id, 'Schedule', 1, 1e9), id()); return session.poll().then(runJobs) },
+  'POST /schedule/toggle': (a) => {
+    const on = bool(a.on, 'on')
+    for (const s of db.prepare('UPDATE schedules SET enabled = ? WHERE id = ? AND router = ? RETURNING mac').all(on ? 1 : 0, int(a.id, 'Schedule', 1, 1e9), id())) logSchedule(on ? 'enable' : 'disable', String(s.mac))
+    return session.poll().then(runJobs)
+  },
+  'POST /schedule/delete': (a) => {
+    for (const s of db.prepare('DELETE FROM schedules WHERE id = ? AND router = ? RETURNING mac').all(int(a.id, 'Schedule', 1, 1e9), id())) logSchedule('remove', String(s.mac))
+    return session.poll().then(runJobs)
+  },
 
   // history
   'GET /usage': (a) => {

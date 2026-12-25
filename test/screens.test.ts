@@ -39,9 +39,10 @@ test('the event log names the device and the network, also in lines from before 
   queryClient.setQueryData(['/events?limit=500'], [
     { id: 5, at, kind: 'renamed', data: { mac, was: 'Hisense', name: 'Living room' } }, { id: 4, at, kind: 'setLimit', data: { mac, name: 'Living room', by: 'user' } },
     { id: 3, at, kind: 'setWifi', data: { id: '1', name: 'Home1', by: 'user' } }, { id: 2, at, kind: 'setWifi', data: { id: '1', by: 'user' } }, { id: 1, at, kind: 'renamed', data: { mac, name: 'TV' } },
+    { id: 9, at, kind: 'setToggle', data: { id: 'led', value: '0', by: 'user' } }, { id: 8, at, kind: 'setToggle', data: { id: 'firewall', value: 'High', by: 'user' } }, { id: 7, at, kind: 'setDmz', data: { enabled: true, ip: '192.168.1.9', by: 'user' } },
   ])
   const html = draw(h(Log))
-  for (const line of ['Hisense is now called Living room', 'Speed limit of Living room changed', 'Settings of the Wi-Fi Home1 changed', 'Wi-Fi settings changed', `${mac} is now called TV`, '5:30 pm']) assert.ok(html.includes(line), line)
+  for (const line of ['Hisense is now called Living room', 'Speed limit of Living room changed', 'Settings of the Wi-Fi Home1 changed', 'Wi-Fi settings changed', `${mac} is now called TV`, '5:30 pm', 'Turned off “Router lights”', 'Changed “Firewall level”', 'DMZ turned on for 192.168.1.9']) assert.ok(html.includes(line), line)
   assert.doesNotMatch(html, /Unnamed|undefined/)
 })
 

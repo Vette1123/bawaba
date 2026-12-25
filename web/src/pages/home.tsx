@@ -84,8 +84,8 @@ export function Home({ snapshot: s }: ViewProps) {
           {checkup.running && checkup.progress}
         </Section>
 
-        <Section title={t('home.now')}>
-          <LiveSpeed snapshot={s} />
+        <Section title={t(s?.error ? 'home.before' : 'home.now')}>
+          {!s?.error && <LiveSpeed snapshot={s} />}
           {s ? (
             <Facts rows={[
               [t('home.line'), l?.downKbps && <Rates down={mbps(l.downKbps * 1000)} up={mbps((l.upKbps ?? 0) * 1000)} />],
