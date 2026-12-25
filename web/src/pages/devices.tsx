@@ -137,7 +137,7 @@ export function Devices({ snapshot }: ViewProps) {
                   <TableHead>{t('dev.col.device')}</TableHead>
                   <TableHead className="hidden w-40 md:table-cell">{t('dev.col.signal')}</TableHead>
                   <TableHead className="hidden w-56 lg:table-cell">{t('dev.col.time')}</TableHead>
-                  {canBlock && <TableHead className="w-36 text-end sm:w-52">{t('dev.col.internet')}</TableHead>}
+                  {canBlock && <TableHead className="w-36 text-end min-[360px]:w-40 sm:w-60">{t('dev.col.internet')}</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>

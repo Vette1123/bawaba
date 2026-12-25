@@ -61,7 +61,7 @@ export function Home({ snapshot: s }: ViewProps) {
             <h1 className="text-[1.85rem]">{t(s?.error ? 'home.router_error' : `home.${state}`)}</h1>
             <p className="mt-1 text-muted-foreground">{t('home.gate')}</p>
           </div>
-          {float && <Button variant="outline" onClick={float}><PictureInPicture2 />{t('mini.float')}</Button>}
+          {float && <Button variant="outline" className="max-sm:hidden" onClick={float}><PictureInPicture2 />{t('mini.float')}</Button>}
         </div>
         {health.data ? <Gate health={health.data} /> : health.error ? <Failure error={health.error} retry={() => void health.refetch()} /> : <Skeleton className="h-64" />}
       </section>

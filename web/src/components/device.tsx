@@ -74,7 +74,7 @@ export function InternetControl({ devices, name, canBlock, onCustom }: { devices
   return (
     <div className="flex min-w-0 items-center justify-end gap-1 sm:gap-2">
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" disabled={busy} className={cn('h-auto min-h-7 min-w-0 shrink py-1 text-end leading-tight whitespace-normal', off ? 'text-warn' : 'text-muted-foreground')}>{label}<ChevronDown className="size-3.5 shrink-0" /></Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" disabled={busy} className={cn('h-auto min-h-7 min-w-0 shrink py-1 text-end max-sm:px-1 leading-tight whitespace-normal', off ? 'text-warn' : 'text-muted-foreground')}>{label}<ChevronDown className="size-3.5 shrink-0" /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {mine.some(isOff) && <><DropdownMenuItem onSelect={() => block.mutate(false)}>{t(why === 'door' ? 'dev.letin' : 'dev.resume')}</DropdownMenuItem><DropdownMenuSeparator /></>}
           {PRESETS.map((m) => <DropdownMenuItem key={m} onSelect={() => pause.mutate(m)}>{t('dev.pause')}: {duration(m * 60)}</DropdownMenuItem>)}
