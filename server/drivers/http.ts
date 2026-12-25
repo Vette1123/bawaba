@@ -1,9 +1,7 @@
-import http from 'node:http'
-import https from 'node:https'
-import type { TLSSocket } from 'node:tls'
-import { RouterError } from './types.ts'
+import type { IncomingHttpHeaders } from 'node:http'
+import { exchange } from '../os.ts'
 
-export interface Reply { status: number; headers: http.IncomingHttpHeaders; text: string; raw: Buffer }
+export interface Reply { status: number; headers: IncomingHttpHeaders; text: string; raw: Buffer }
 export interface RequestOpts {
   method?: string
   form?: Record<string, string> | string
@@ -49,7 +47,7 @@ export class RouterHttp {
     return run
   }
 
-  #send(path: string, o: RequestOpts): Promise<Reply> {
+  async #send(path: string, o: RequestOpts): Promise<Reply> {
     const headers: Record<string, string> = {
       'User-Agent': 'Mozilla/5.0',
       Accept: '*/*',
@@ -70,54 +68,16 @@ export class RouterHttp {
     if (headers.Cookie === '') delete headers.Cookie
     else if (this.cookies.size && headers.Cookie === undefined) headers.Cookie = this.cookieHeader()
 
-    return new Promise((resolve, reject) => {
-      const lib = this.secure ? https : http
-      const req = lib.request(
-        {
-          host: this.host,
-          port: this.port ?? (this.secure ? 443 : 80),
-          path: path.startsWith('/') ? path : `/${path}`,
-          method: o.method ?? (body !== undefined ? 'POST' : 'GET'),
-          headers,
-          agent: false,
-          insecureHTTPParser: true,
-          ...(this.secure ? { rejectUnauthorized: false, minVersion: 'TLSv1', ciphers: 'DEFAULT@SECLEVEL=0' } : {}),
-        },
-        (res) => {
-          for (const sc of res.headers['set-cookie'] ?? []) {
-            const pair = sc.split(';', 1)[0]!
-            const eq = pair.indexOf('=')
-            if (eq > 0) this.cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1))
-          }
-          const chunks: Buffer[] = []
-          res.on('data', (c: Buffer) => chunks.push(c))
-          res.on('end', () => {
-            const raw = Buffer.concat(chunks)
-            resolve({ status: res.statusCode ?? 0, headers: res.headers, raw, text: raw.toString('utf8').replace(/^\uFEFF/, '') })
-          })
-          res.on('error', reject)
-        },
-      )
-      // The pin is checked before the request body (which may carry the password) leaves this machine.
-      if (this.secure) {
-        req.on('socket', (s) => s.once('secureConnect', () => {
-          const fp = (s as TLSSocket).getPeerCertificate().fingerprint256
-          if (!fp) return
-          if (!this.pin) {
-            this.pin = fp
-            this.onPin?.(fp)
-          } else if (this.pin !== fp) {
-            req.destroy(new RouterError('cert_changed', 'The router certificate changed since the first connection.'))
-          }
-        }))
-        // Hold the body back until the handshake is verified.
-        req.on('socket', (s) => s.once('secureConnect', () => { if (!req.destroyed) req.end(body) }))
-      } else {
-        req.end(body)
-      }
-      req.setTimeout(o.timeoutMs ?? 15_000, () => req.destroy(new RouterError('unreachable', `The router at ${this.host} did not answer in time.`)))
-      req.on('error', (e: NodeJS.ErrnoException) =>
-        reject(e instanceof RouterError ? e : new RouterError('unreachable', `Can't reach the router at ${this.host}.`, { cause: e.code ?? e.message })))
+    const res = await exchange({
+      host: this.host, port: this.port ?? (this.secure ? 443 : 80), secure: this.secure,
+      path: path.startsWith('/') ? path : `/${path}`, method: o.method ?? (body !== undefined ? 'POST' : 'GET'), headers, body,
+      timeoutMs: o.timeoutMs ?? 15_000, pin: this.pin, onPin: (fp) => { this.pin = fp; this.onPin?.(fp) },
     })
+    for (const sc of res.headers['set-cookie'] ?? []) {
+      const pair = sc.split(';', 1)[0]!
+      const eq = pair.indexOf('=')
+      if (eq > 0) this.cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1))
+    }
+    return { ...res, text: res.raw.toString('utf8').replace(/^\uFEFF/, '') }
   }
 }

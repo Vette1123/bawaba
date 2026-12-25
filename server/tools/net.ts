@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process'
-import { createSocket } from 'node:dgram'
+import { broadcast, hops, pingText, readSignal } from '../os.ts'
 
-const sh = (cmd: string, args: string[], timeout: number) =>
-  new Promise<string>((resolve) => execFile(cmd, args, { timeout, maxBuffer: 1 << 20, env: { ...process.env, LC_ALL: 'C' } }, (_e, out) => resolve(out ?? '')))
+export { wifiScan } from '../os.ts'
 
 export interface PingStats { sent: number; lossPct: number; minMs: number | null; avgMs: number | null; maxMs: number | null; jitterMs: number | null }
 
@@ -13,8 +11,8 @@ export function parsePing(out: string, sent: number): PingStats {
   return { sent, lossPct: loss, minMs: min!, avgMs: avg!, maxMs: max!, jitterMs: dev! }
 }
 
-export async function ping(host: string, count = 5, extra: string[] = []): Promise<PingStats> {
-  return parsePing(await sh('/sbin/ping', ['-n', '-q', '-c', String(count), '-i', '0.2', '-W', '1500', ...extra, host], count * 1000 + 3000), count)
+export async function ping(host: string, count = 5, packet?: number): Promise<PingStats> {
+  return parsePing(await pingText(host, count, packet), count)
 }
 
 export type Verdict = 'excellent' | 'good' | 'wifi' | 'line' | 'router_down' | 'offline'
@@ -32,27 +30,15 @@ export async function quickCheck(gateway: string) {
   return { gateway: gw, internet: net, verdict: verdict(gw, net) }
 }
 
-const jxa = async <T>(script: string, timeout: number): Promise<T | null> => {
-  try { return JSON.parse(await sh('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], timeout)) as T } catch { return null }
-}
-const WIDTH = [20, 20, 40, 80, 160]
-
-export interface Signal { rssi: number; noise: number; linkMbps: number; channel: number; band: '2.4' | '5' | '6'; widthMhz: number; quality: number }
+export interface Signal { rssi: number; noise: number | null; linkMbps: number; channel: number; band: '2.4' | '5' | '6'; widthMhz: number; quality: number }
 export const quality = (rssi: number) => Math.max(0, Math.min(100, Math.round(((rssi + 90) / 45) * 100)))
 
 export async function wifiSignal(): Promise<Signal | null> {
-  const r = await jxa<Record<string, string | number>>(`ObjC.import("CoreWLAN");var i=$.CWWiFiClient.sharedWiFiClient.interface,c=i.wlanChannel;
-    JSON.stringify({rssi:+i.rssiValue,noise:+i.noiseMeasurement,tx:+i.transmitRate,ch:+c.channelNumber,b:+c.channelBand,w:+c.channelWidth})`, 5000)
-  if (!r?.ch || !r.rssi) return null
-  return { rssi: +r.rssi, noise: +r.noise!, linkMbps: +r.tx!, channel: +r.ch, band: (['2.4', '2.4', '5', '6'] as const)[+r.b!] ?? '5', widthMhz: WIDTH[+r.w!] ?? 20, quality: quality(+r.rssi) }
+  const s = await readSignal()
+  return s && { ...s, quality: quality(s.rssi) }
 }
 
 export interface Neighbor { channel: number; band: '2.4' | '5' | '6'; widthMhz: number; rssi: number }
-export async function wifiScan(): Promise<Neighbor[]> {
-  const rows = await jxa<number[][]>(`ObjC.import("CoreWLAN");var s=$.CWWiFiClient.sharedWiFiClient.interface.scanForNetworksWithNameError($(),$());
-    JSON.stringify(s.allObjects.js.map(function(n){var c=n.wlanChannel;return [+c.channelNumber,+c.channelBand,+c.channelWidth,+n.rssiValue]}))`, 20_000)
-  return (rows ?? []).map(([ch, b, w, rssi]) => ({ channel: ch!, band: (['2.4', '2.4', '5', '6'] as const)[b!] ?? '5', widthMhz: WIDTH[w!] ?? 20, rssi: rssi! }))
-}
 
 /**
  * Interference per candidate channel, weighted by signal strength. `own` (this router's channel and signal) is removed once,
@@ -78,18 +64,13 @@ export function rateChannels(all: Neighbor[], band: '2.4' | '5', own?: { channel
 /** First channel of the 80 MHz block a 5 GHz channel sits in. */
 const block5 = (ch: number) => (ch >= 149 ? 149 : ch >= 132 ? 132 : ch >= 116 ? 116 : ch >= 100 ? 100 : ch >= 52 ? 52 : 36)
 
-export async function traceroute(host: string): Promise<{ hop: number; ip: string | null; ms: number | null }[]> {
-  const out = await sh('/usr/sbin/traceroute', ['-n', '-q', '1', '-w', '1', '-m', '20', host], 40_000)
-  return out.split('\n').flatMap((l) => {
-    const m = l.match(/^\s*(\d+)\s+(?:\*|([\d.]+)\s+([\d.]+) ms)/)
-    return m ? [{ hop: Number(m[1]), ip: m[2] ?? null, ms: m[3] ? Number(m[3]) : null }] : []
-  })
-}
+export interface Hop { hop: number; ip: string | null; ms: number | null }
+export const traceroute = hops
 
 /** Largest packet that crosses the line unsplit. PPPoE lines should land on 1492. */
 export async function findMtu(): Promise<number | null> {
   let lo = 1200, hi = 1500
-  const fits = async (mtu: number) => (await ping('1.1.1.1', 2, ['-D', '-s', String(mtu - 28)])).lossPct < 100
+  const fits = async (mtu: number) => (await ping('1.1.1.1', 2, mtu)).lossPct < 100
   if (!(await fits(lo))) return null
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2)
@@ -99,13 +80,10 @@ export async function findMtu(): Promise<number | null> {
   return lo
 }
 
-export async function wake(mac: string, broadcast: string) {
+export async function wake(mac: string, address: string) {
   const b = Buffer.from(mac.replaceAll(':', ''), 'hex')
   const packet = Buffer.concat([Buffer.alloc(6, 0xff), ...Array.from({ length: 16 }, () => b)])
-  await new Promise<void>((resolve, reject) => {
-    const s = createSocket('udp4')
-    s.bind(() => { s.setBroadcast(true); s.send(packet, 9, broadcast, (e) => { s.close(); if (e) reject(e); else resolve() }) })
-  })
+  await broadcast(packet, 9, address)
 }
 
 export async function publicIp(): Promise<{ ip: string; country: string; edge: string } | null> {

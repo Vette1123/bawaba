@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { Resolver } from 'node:dns/promises'
-import { connect, isIPv4 } from 'node:net'
+import { isIPv4 } from 'node:net'
+import { connectMs, Resolver } from '../os.ts'
 
 export type DnsKind = 'isp' | 'fast' | 'secure' | 'family' | 'adblock' | 'custom'
 export interface DnsPreset { id: string; name: string; kind: DnsKind; ips: [string, string?] }
@@ -57,15 +57,6 @@ async function ask(server: string, name: string): Promise<{ ms: number; ok: bool
     const ok = ['ENOTFOUND', 'ENODATA'].includes((e as NodeJS.ErrnoException).code ?? '')
     return { ms: performance.now() - t, ok, ips: [] }
   }
-}
-
-function connectMs(ip: string): Promise<number | null> {
-  return new Promise((resolve) => {
-    const t = performance.now()
-    const s = connect({ host: ip, port: 443, timeout: 1500 })
-    const done = (v: number | null) => { s.destroy(); resolve(v) }
-    s.on('connect', () => done(performance.now() - t)).on('error', () => done(null)).on('timeout', () => done(null))
-  })
 }
 
 /** A new page asks for several names, mostly cached upstream, then opens connections to the answers. */

@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { aiAccess, callAi, shareReport } from './ai.ts'
 import { autopilot, apply, benchmarkDns, checkup, dismiss, dnsFilters, history, lastReport, lastRun, undo } from './assistant.ts'
 import { block, cutEveryone, extraTime, kick, leave, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
@@ -12,6 +11,7 @@ import { nativeKey } from './native.ts'
 import { addPush, dropPush, pushKey, sendPush } from './notify.ts'
 import { newCode, phoneState, setPhone, unpair, type Caller } from './phone.ts'
 import { auto } from './autosign.ts'
+import { appRoot } from './os.ts'
 import { FILTERS } from './dns-filters.ts'
 import { emit, gatewayIp, runJobs, savedRouters, session } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
@@ -35,7 +35,7 @@ export const api: Record<string, Handler> = {
     ...(!who.phone && appLock.locked ? {} : {
       routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, auto: auto.status(), gateway: await gatewayIp(), nativeKey: who.phone ? '' : nativeKey,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
-      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: join(import.meta.dirname, '..') },
+      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: appRoot },
     }),
   }),
   'POST /unlock': () => appLock.unlock(),

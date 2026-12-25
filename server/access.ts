@@ -1,6 +1,7 @@
 import { db, logEvent, setting } from './db.ts'
 import { normMac, RouterError } from './drivers/types.ts'
 import { notify } from './notify.ts'
+import { later } from './os.ts'
 import { everyPoll, ownMacs, selfMacs, session, wake } from './session.ts'
 
 /**
@@ -115,7 +116,7 @@ async function cutFor(rawMac: string, reason: 'pause' | 'kick', minutes: number,
   const mac = normMac(rawMac)
   protect(mac, by)
   await setReason(mac, reason, true, Date.now() + minutes * 60_000)
-  setTimeout(wake, minutes * 60_000 + 500).unref()
+  later(wake, minutes * 60_000 + 500)
   logEvent(session.router!.id, reason === 'kick' ? 'kicked' : 'paused', { mac, name: nameOf(mac), minutes })
 }
 export const pause = (mac: string, minutes: number, by?: string) => cutFor(mac, 'pause', minutes, by)

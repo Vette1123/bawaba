@@ -1,6 +1,7 @@
 import { leave } from './access.ts'
 import type { RouterError } from './drivers/types.ts'
-import { gatewayIp, hardwarePin, savedRouters, session } from './session.ts'
+import { gatewayIp, placeOf } from './os.ts'
+import { savedRouters, session } from './session.ts'
 
 export interface AutoStatus { id: string; trying: boolean; code?: string }
 
@@ -56,7 +57,7 @@ export function autoSignIn(on: {
 }
 
 export const auto = autoSignIn({
-  here: async () => { const ip = await gatewayIp(); return { ip, mac: ip && (await hardwarePin(ip)) } },
+  here: async () => { const ip = await gatewayIp(); return { ip, mac: ip && (await placeOf(ip)) } },
   saved: savedRouters,
   current: () => session.router && { id: session.router.id, gone: session.snapshot?.error?.code === 'unreachable' },
   signedOut: () => session.signedOut,

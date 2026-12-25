@@ -1,14 +1,7 @@
-import { chmodSync, mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { dataFolder, openDatabase } from './os.ts'
 
-export const dataDir = process.env.BAWABA_DATA ?? join(homedir(), 'Library/Application Support/Bawaba')
-mkdirSync(dataDir, { recursive: true, mode: 0o700 })
-const file = join(dataDir, 'bawaba.db')
-
-export const db = new DatabaseSync(file)
-chmodSync(file, 0o600)
+export const dataDir = dataFolder()
+export const db = openDatabase(dataDir)
 db.exec(`
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS routers (

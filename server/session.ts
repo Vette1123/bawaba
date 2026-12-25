@@ -1,5 +1,3 @@
-import { execFile, execFileSync } from 'node:child_process'
-import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { db, logEvent, setting } from './db.ts'
 import { createDriver, identify } from './drivers/registry.ts'
 import { RouterHttp } from './drivers/http.ts'
@@ -7,6 +5,7 @@ import {
   isRandomMac, OPTIONAL, RouterError, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
 } from './drivers/types.ts'
 import { notify } from './notify.ts'
+import { hardwarePin, later, ownIps, realMacs } from './os.ts'
 import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 
 export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number }
@@ -29,18 +28,11 @@ const listeners = new Set<Listener>()
 export const subscribe = (l: Listener) => { listeners.add(l); wake(); return () => listeners.delete(l) }
 export const emit: Listener = (type, data) => { for (const l of listeners) l(type, data) }
 
-/** What macOS 27 tells an app instead of the real hardware address. */
-const HIDDEN = '02:00:00:00:00:00'
-const interfaces = () => Object.values(networkInterfaces()).flat().filter((i) => !!i && !i.internal) as NetworkInterfaceInfo[]
-/** macOS hides this Mac's hardware address from Node, but its own ifconfig still shows it. */
-const hardware = () => { try { return execFileSync('/sbin/ifconfig', ['-a'], { encoding: 'utf8', timeout: 3000 }) } catch { return '' } }
-
 /** This Mac's rows in the router's list: by hardware address, else whoever is online with this Mac's IP address. */
 export function findSelf(devices: Pick<Device, 'mac' | 'ip' | 'online'>[], macs: Set<string>, ips: Set<string>): Set<string> {
   const byMac = devices.filter((d) => macs.has(d.mac))
   return new Set((byMac.length ? byMac : devices.filter((d) => d.online && ips.has(d.ip))).map((d) => d.mac))
 }
-const realMacs = () => new Set([...interfaces().map((i) => i.mac), ...[...hardware().matchAll(/\bether ([0-9a-f:]{17})/gi)].map((m) => m[1]!)].map((m) => m.toUpperCase()).filter((m) => m !== HIDDEN))
 /** MACs of this Mac, so the app can never cut off the machine it runs on. */
 export const selfMacs = (): Set<string> => new Set([...realMacs(), ...(session.snapshot?.devices.filter((d) => d.isSelf).map((d) => d.mac) ?? [])])
 
@@ -49,13 +41,7 @@ export const phoneMacs = new Set<string>()
 /** This Mac and the owner's paired phones: never cut off along with everyone else. */
 export const ownMacs = () => new Set([...selfMacs(), ...phoneMacs])
 
-export function gatewayIp(): Promise<string | null> {
-  return new Promise((r) => execFile('/sbin/route', ['-n', 'get', 'default'], { timeout: 5000 }, (_e, out) => r(out?.match(/gateway: ([\d.]+)/)?.[1] ?? null)))
-}
-
-/** `mac:` and the router's hardware address: the only way to know a router that has no certificate. */
-export const hardwarePin = (ip: string): Promise<string | null> =>
-  new Promise((r) => execFile('/usr/sbin/arp', ['-n', ip], { timeout: 3000 }, (_e, out) => { const m = out?.match(/ at ([0-9a-f:]{11,17}) on /i)?.[1]; r(m ? `mac:${m}` : null) }))
+export { gatewayIp, hardwarePin } from './os.ts'
 
 /** The pin to go on with, or a refusal when something else answers at this address. A router that learned HTTPS moves on to its certificate. */
 export function pinFor(pin: string | undefined, secure: boolean, hardware: string | null): string | undefined {
@@ -222,7 +208,7 @@ class Session {
     const allowed = new Map((db.prepare(`SELECT a.mac, a.minutes + iif(a.extra_day = ?, a.extra, 0) AS minutes, (SELECT coalesce(sum(online_sec), 0) FROM usage u WHERE u.router = a.router AND u.mac = a.mac AND u.hour >= ?) / 60 AS used FROM allowances a WHERE a.router = ?`)
       .all(`${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`, Math.floor(day.getTime() / 3_600_000), router.id) as unknown as { mac: string; minutes: number; used: number }[]).map((a) => [a.mac, { minutes: a.minutes, used: a.used }]))
     const firstScan = known.size === 0
-    const self = findSelf(raw, realMacs(), new Set(interfaces().map((i) => i.address)))
+    const self = findSelf(raw, realMacs(), ownIps())
     const upsert = db.prepare(`INSERT INTO devices (router, mac, hostname, ip, band, first_seen, last_seen, seen_ack) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (router, mac) DO UPDATE SET hostname = coalesce(nullif(excluded.hostname, ''), hostname), ip = coalesce(nullif(excluded.ip, ''), ip), band = excluded.band, last_seen = excluded.last_seen`)
 
@@ -284,7 +270,7 @@ async function loop() {
     console.error('poll failed:', (e as Error).message)
   } finally {
     running = false
-    timer = setTimeout(loop, listeners.size ? 8_000 : 60_000).unref() // the open port keeps the app alive, not this
+    timer = later(loop, listeners.size ? 8_000 : 60_000)
   }
 }
-export const wake = () => { clearTimeout(timer); timer = setTimeout(loop, 0).unref() }
+export const wake = () => { clearTimeout(timer); timer = later(loop, 0) }

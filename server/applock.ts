@@ -1,16 +1,6 @@
-import { execFile } from 'node:child_process'
 import { setting } from './db.ts'
 import { RouterError } from './drivers/types.ts'
-
-/** Touch ID (or the Mac password) through macOS itself: true only when the system says so. */
-function authenticate(reason: string): Promise<boolean> {
-  const script = `ObjC.import('LocalAuthentication');ObjC.import('Foundation');
-    function run(a){var c=$.LAContext.alloc.init,done=false,ok=false;
-      c.evaluatePolicyLocalizedReasonReply(2,$(a[0]),function(s,e){ok=s;done=true});
-      while(!done)$.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1));
-      return ok?'yes':'no'}`
-  return new Promise((r) => execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, reason], { timeout: 60_000 }, (e, out) => r(!e && out.trim() === 'yes')))
-}
+import { authenticate } from './os.ts'
 
 const IDLE_MS = 5 * 60_000
 let unlocked = !setting.get('appLock', false)
