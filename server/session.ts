@@ -1,0 +1,221 @@
+import { execFile } from 'node:child_process'
+import { networkInterfaces } from 'node:os'
+import { db, logEvent, setting } from './db.ts'
+import { createDriver, identify } from './drivers/registry.ts'
+import { RouterHttp } from './drivers/http.ts'
+import {
+  isRandomMac, OPTIONAL, RouterError, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
+} from './drivers/types.ts'
+import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
+
+export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number }
+export interface DeviceView extends Device { name: string; isSelf: boolean; randomMac: boolean; isNew: boolean; pausedUntil: number | null; blockedBy: string[]; firstSeen: number; lastSeen: number; rxBps?: number; txBps?: number }
+export interface Snapshot {
+  at: number
+  router: { id: string; host: string; family: string; model: string; name: string | null }
+  capabilities: string[]
+  info?: RouterInfo
+  devices: DeviceView[]
+  line?: LineStats
+  wan?: WanStatus & { rxBps?: number; txBps?: number }
+  error?: { code: string; message: string }
+}
+
+type Listener = (type: string, data: unknown) => void
+const listeners = new Set<Listener>()
+export const subscribe = (l: Listener) => { listeners.add(l); wake(); return () => listeners.delete(l) }
+export const emit: Listener = (type, data) => { for (const l of listeners) l(type, data) }
+
+/** MACs of this Mac, so the app can never cut off the machine it runs on. */
+export function selfMacs(): Set<string> {
+  return new Set(Object.values(networkInterfaces()).flat().filter((i) => i && !i.internal).map((i) => i!.mac.toUpperCase()))
+}
+
+export function gatewayIp(): Promise<string | null> {
+  return new Promise((r) => execFile('/sbin/route', ['-n', 'get', 'default'], { timeout: 5000 }, (_e, out) => r(out?.match(/gateway: ([\d.]+)/)?.[1] ?? null)))
+}
+
+export function notify(title: string, body: string) {
+  if (!setting.get('notifications', true)) return
+  // argv, not string building: device names come from strangers' phones.
+  execFile('/usr/bin/osascript', ['-e', 'on run a', '-e', 'display notification (item 2 of a) with title (item 1 of a)', '-e', 'end run', title, body], { timeout: 5000 }, () => {})
+}
+
+const routerRow = (id: string) => db.prepare('SELECT * FROM routers WHERE id = ?').get(id) as unknown as SavedRouter | undefined
+export const savedRouters = () => db.prepare('SELECT * FROM routers ORDER BY last_used DESC').all() as unknown as SavedRouter[]
+
+class Session {
+  driver: Driver | null = null
+  router: SavedRouter | null = null
+  snapshot: Snapshot | null = null
+  #last: { at: number; rx: number; tx: number; dev: Map<string, { rx: number; tx: number }> } | null = null
+  #tick = 0
+
+  get capabilities() {
+    return this.driver ? OPTIONAL.filter((m) => typeof this.driver![m] === 'function') : []
+  }
+
+  async connect(host: string, creds: Credentials, remember: boolean) {
+    const found = await identify(host)
+    const id = `${found.family}@${host}`
+    const known = routerRow(id)
+    let pin = known?.pin ?? undefined
+    const http = new RouterHttp(host, { secure: found.secure, pin, onPin: (fp) => (pin = fp) })
+    const driver = createDriver(found.family, http)
+    try {
+      await driver.login(creds)
+    } catch (e) {
+      logEvent(id, 'login_failed', { code: (e as RouterError).code ?? 'error' })
+      throw e
+    }
+    await this.disconnect()
+    db.prepare(`INSERT INTO routers (id, host, family, model, pin, username, last_used) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET model = excluded.model, pin = excluded.pin, username = excluded.username, last_used = excluded.last_used`)
+      .run(id, host, found.family, found.model, pin ?? null, creds.username, Date.now())
+    if (remember) await saveLogin(id, creds)
+    this.driver = driver
+    this.router = routerRow(id)!
+    this.#last = null
+    this.#tick = 0
+    logEvent(id, 'connected', { model: found.model })
+    await this.poll()
+    return this.snapshot
+  }
+
+  async connectSaved(id: string) {
+    const r = routerRow(id)
+    const creds = r && (await loadLogin(id))
+    if (!r || !creds) throw new RouterError('bad_credentials', 'No saved login for this router.')
+    try {
+      return await this.connect(r.host, creds, false)
+    } catch (e) {
+      // A refused saved password must not be retried on every start: three misses lock the router.
+      if ((e as RouterError).code === 'bad_credentials') await forgetLogin(id)
+      throw e
+    }
+  }
+
+  async disconnect() {
+    const d = this.driver
+    this.driver = null
+    this.router = null
+    this.snapshot = null
+    if (d) await d.logout().catch(() => {})
+    emit('snapshot', null)
+  }
+
+  async forget(id: string) {
+    if (this.router?.id === id) await this.disconnect()
+    await forgetLogin(id)
+    for (const t of ['devices', 'usage', 'blocks', 'schedules', 'events']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
+    db.prepare('DELETE FROM routers WHERE id = ?').run(id)
+  }
+
+  need(): { driver: Driver; router: SavedRouter } {
+    if (!this.driver || !this.router) throw new RouterError('expired', 'Not signed in to a router.')
+    return { driver: this.driver, router: this.router }
+  }
+
+  async poll() {
+    const { driver, router } = this.need()
+    const slow = this.#tick++ % 4 === 0
+    const prev = this.snapshot
+    const snap: Snapshot = {
+      at: Date.now(), capabilities: this.capabilities, devices: prev?.devices ?? [], info: prev?.info, line: prev?.line, wan: prev?.wan,
+      router: { id: router.id, host: router.host, family: router.family, model: router.model, name: router.name },
+    }
+    const soft = async <T>(p: Promise<T> | undefined): Promise<T | undefined> => {
+      try { return await p } catch (e) { if (['unreachable', 'expired', 'bad_credentials', 'locked', 'cert_changed'].includes((e as RouterError).code)) throw e; return undefined }
+    }
+    try {
+      const raw = await driver.devices()
+      if (slow) {
+        snap.info = (await soft(driver.info())) ?? snap.info
+        snap.line = (await soft(driver.line?.())) ?? snap.line
+      }
+      snap.wan = (await soft(driver.wan?.())) ?? snap.wan
+      this.#record(router, snap, raw)
+    } catch (e) {
+      const err = e instanceof RouterError ? e : new RouterError('unreachable', String((e as Error).message))
+      snap.error = { code: err.code, message: err.message }
+      if (prev?.error?.code !== err.code) logEvent(router.id, 'router_error', { code: err.code })
+    }
+    if (this.router?.id !== router.id) return
+    this.snapshot = snap
+    emit('snapshot', snap)
+  }
+
+  #record(router: SavedRouter, snap: Snapshot, raw: Device[]) {
+    const now = snap.at
+    const hour = Math.floor(now / 3_600_000)
+    const last = this.#last
+    const secs = last ? (now - last.at) / 1000 : 0
+    // Counters reset on reboot and wrap at 32 bits on some models; a backwards step counts from zero.
+    const delta = (cur?: number, old?: number) => (cur === undefined || old === undefined ? 0 : cur >= old ? cur - old : cur)
+    const addUsage = db.prepare(`INSERT INTO usage (router, mac, hour, rx, tx, online_sec) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (router, mac, hour) DO UPDATE SET rx = rx + excluded.rx, tx = tx + excluded.tx, online_sec = online_sec + excluded.online_sec`)
+    const known = new Map((db.prepare('SELECT * FROM devices WHERE router = ?').all(router.id) as unknown as { mac: string; name: string | null; first_seen: number; last_seen: number; seen_ack: number }[]).map((d) => [d.mac, d]))
+    const blocks = Map.groupBy(db.prepare('SELECT mac, reason, until FROM blocks WHERE router = ?').all(router.id) as unknown as { mac: string; reason: string; until: number | null }[], (b) => b.mac)
+    const firstScan = known.size === 0
+    const self = selfMacs()
+    const upsert = db.prepare(`INSERT INTO devices (router, mac, hostname, ip, band, first_seen, last_seen, seen_ack) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (router, mac) DO UPDATE SET hostname = coalesce(nullif(excluded.hostname, ''), hostname), ip = coalesce(nullif(excluded.ip, ''), ip), band = excluded.band, last_seen = excluded.last_seen`)
+
+    db.exec('BEGIN')
+    snap.devices = raw.map((d) => {
+      const k = known.get(d.mac)
+      const isSelf = self.has(d.mac)
+      if (d.online || !k) upsert.run(router.id, d.mac, d.hostname, d.ip, d.band, now, d.online ? now : 0, firstScan || isSelf ? 1 : 0)
+      if (!k && !firstScan && d.online && !isSelf) {
+        logEvent(router.id, 'device_joined', { mac: d.mac, name: d.hostname })
+        notify('Bawaba', `New device joined: ${d.hostname || d.mac}`)
+      }
+      const old = last?.dev.get(d.mac)
+      const rx = delta(d.rxBytes, old?.rx), tx = delta(d.txBytes, old?.tx)
+      if (d.online && secs) addUsage.run(router.id, d.mac, hour, rx, tx, Math.round(Math.min(secs, 180)))
+      return {
+        ...d, isSelf, randomMac: isRandomMac(d.mac), name: k?.name || d.hostname || '',
+        isNew: !isSelf && !firstScan && !(k?.seen_ack ?? 0), pausedUntil: blocks.get(d.mac)?.find((b) => b.reason === 'pause')?.until ?? null,
+        blockedBy: blocks.get(d.mac)?.map((b) => b.reason) ?? [],
+        firstSeen: k?.first_seen ?? now, lastSeen: d.online ? now : k?.last_seen ?? 0,
+        ...(secs && d.rxBytes !== undefined ? { rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs } : {}),
+      }
+    })
+    if (snap.wan?.rxBytes !== undefined && last && secs) {
+      const rx = delta(snap.wan.rxBytes, last.rx), tx = delta(snap.wan.txBytes, last.tx)
+      addUsage.run(router.id, '', hour, rx, tx, Math.round(Math.min(secs, 180)))
+      snap.wan = { ...snap.wan, rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs }
+    }
+    db.exec('COMMIT')
+    this.#last = {
+      at: now, rx: snap.wan?.rxBytes ?? 0, tx: snap.wan?.txBytes ?? 0,
+      dev: new Map(raw.filter((d) => d.rxBytes !== undefined).map((d) => [d.mac, { rx: d.rxBytes!, tx: d.txBytes ?? 0 }])),
+    }
+  }
+}
+
+export const session = new Session()
+
+// ---- background loop: fast while someone is looking, slow otherwise
+
+let timer: NodeJS.Timeout | undefined
+let running = false
+const jobs: (() => Promise<void>)[] = []
+/** Runs after every poll (timed pauses, assistant). */
+export const everyPoll = (fn: () => Promise<void>) => { jobs.push(fn) }
+
+async function loop() {
+  if (running) return
+  running = true
+  clearTimeout(timer)
+  try {
+    if (session.driver) await session.poll()
+    for (const j of jobs) await j().catch((e) => console.error('job failed:', e.message))
+  } catch (e) {
+    console.error('poll failed:', (e as Error).message)
+  } finally {
+    running = false
+    timer = setTimeout(loop, listeners.size ? 8_000 : 60_000)
+  }
+}
+export const wake = () => { clearTimeout(timer); timer = setTimeout(loop, 0) }

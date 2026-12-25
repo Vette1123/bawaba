@@ -1,0 +1,125 @@
+import { autopilot, apply, benchmarkDns, checkup, dismiss, goal, history, lastReport, lastRun, undo } from './assistant.ts'
+import { block, cutEveryone, pause, schedules } from './access.ts'
+import { appLock } from './applock.ts'
+import { bad, bool, call, int, privateIp, str, text, validIps, type Args } from './calls.ts'
+import { db, logEvent, setting } from './db.ts'
+import { families, identify } from './drivers/registry.ts'
+import { normMac, RouterError } from './drivers/types.ts'
+import { healthHistory } from './health.ts'
+import { nativeKey } from './native.ts'
+import { emit, gatewayIp, savedRouters, session } from './session.ts'
+import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
+import { findMtu, ping, publicIp, quickCheck, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
+import { speedTest, type SpeedResult } from './tools/speed.ts'
+
+type Handler = (a: Args) => unknown
+const host = (v: unknown) => {
+  const h = text(v, 'Address', 253).replace(/^https?:\/\//, '').split('/')[0]!
+  return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(h) ? h : bad('Enter a site or an IP address.')
+}
+const mac = (a: Args) => normMac(text(a.mac, 'Device'))
+const id = () => session.need().router.id
+const target = async () => session.router?.host ?? (await gatewayIp()) ?? bad('No router found on this network.')
+let speeding: Promise<SpeedResult> | null = null
+
+export const api: Record<string, Handler> = {
+  'GET /state': async () => ({
+    locked: appLock.locked,
+    ...(appLock.locked ? {} : {
+      routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, gateway: await gatewayIp(), nativeKey,
+      supported: families.map((f) => ({ id: f.id, models: f.models })),
+      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), goal: goal(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false) },
+    }),
+  }),
+  'POST /unlock': () => appLock.unlock(),
+  'POST /lock': () => appLock.lock(),
+
+  // routers
+  'POST /identify': (a) => identify(privateIp(a.host, 'Router address')),
+  'POST /connect': (a) => session.connect(privateIp(a.host, 'Router address'), { username: text(a.username, 'Username', 64), password: str(a.password, 'Password') }, a.remember !== false),
+  'POST /connect-saved': (a) => session.connectSaved(text(a.id, 'Router')),
+  'POST /disconnect': () => session.disconnect(),
+  'POST /forget': (a) => session.forget(text(a.id, 'Router')),
+  'POST /trust': (a) => { db.prepare('UPDATE routers SET pin = NULL WHERE id = ?').run(text(a.id, 'Router')); return { ok: true } },
+  'POST /refresh': () => session.poll().then(() => session.snapshot),
+  'POST /call': (a) => call(text(a.method, 'Action'), (a.args ?? {}) as Args),
+
+  // devices
+  'POST /device/block': (a) => block(mac(a), bool(a.on, 'on')),
+  'POST /device/pause': (a) => pause(mac(a), int(a.minutes, 'Minutes', 1, 1440)),
+  'POST /device/everyone': (a) => cutEveryone(bool(a.on, 'on')),
+  'POST /device/rename': (a) => {
+    const m = mac(a), name = str(a.name, 'Name', 40).trim()
+    db.prepare('UPDATE devices SET name = ?, seen_ack = 1 WHERE router = ? AND mac = ?').run(name || null, id(), m)
+    logEvent(id(), 'renamed', { mac: m, name })
+    return session.poll()
+  },
+  'POST /device/seen': () => { db.prepare('UPDATE devices SET seen_ack = 1 WHERE router = ?').run(id()); return session.poll() },
+  'POST /device/wake': (a) => wake(mac(a), session.need().router.host.replace(/\.\d+$/, '.255')).then(() => ({ ok: true })),
+  'GET /schedules': () => schedules(id()),
+  'POST /schedule': (a) => {
+    const days = str(a.days, 'Days', 7)
+    if (!/^[0-6]{1,7}$/.test(days)) bad('Pick at least one day.')
+    db.prepare('INSERT INTO schedules (router, mac, days, start, stop) VALUES (?, ?, ?, ?, ?)').run(id(), mac(a), days, int(a.start, 'Start', 0, 1439), int(a.stop, 'End', 0, 1439))
+    return session.poll()
+  },
+  'POST /schedule/toggle': (a) => { db.prepare('UPDATE schedules SET enabled = ? WHERE id = ? AND router = ?').run(bool(a.on, 'on') ? 1 : 0, int(a.id, 'Schedule', 1, 1e9), id()); return session.poll() },
+  'POST /schedule/delete': (a) => { db.prepare('DELETE FROM schedules WHERE id = ? AND router = ?').run(int(a.id, 'Schedule', 1, 1e9), id()); return session.poll() },
+
+  // history
+  'GET /usage': (a) => {
+    const days = Math.min(Math.max(Number(a.days) || 7, 1), 60)
+    const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - days + 1)
+    const m = a.mac ? mac(a) : ''
+    const rows = db.prepare('SELECT hour, rx, tx, online_sec FROM usage WHERE router = ? AND mac = ? AND hour >= ? ORDER BY hour').all(id(), m, Math.floor(from.getTime() / 3_600_000))
+    return { from: from.getTime(), days, rows }
+  },
+  'GET /health': (a) => healthHistory(Math.min(Math.max(Number(a.hours) || 24, 1), 720)),
+  'GET /events': (a) => (db.prepare('SELECT * FROM events ORDER BY id DESC LIMIT ?').all(Math.min(Number(a.limit) || 300, 1000)) as { data: string }[]).map((e) => ({ ...e, data: JSON.parse(e.data) })),
+  'POST /events/clear': () => { db.exec('DELETE FROM events'); return { ok: true } },
+
+  // assistant
+  'GET /assistant': () => ({ report: lastReport(), history: session.router ? history(session.router.id) : [], autopilot: autopilot(), goal: goal() }),
+  'POST /assistant/check': () => checkup(),
+  'POST /assistant/apply': (a) => apply(text(a.key, 'Recommendation', 400), 'user'),
+  'POST /assistant/undo': (a) => undo(int(a.id, 'Change', 1, 1e9)),
+  'POST /assistant/dismiss': (a) => dismiss(text(a.key, 'Recommendation', 400), a.on !== false),
+  'POST /settings': (a) => {
+    if (a.goal !== undefined) setting.set('dnsGoal', ['fast', 'secure', 'family', 'adblock'].includes(a.goal as string) ? a.goal : bad('Unknown DNS goal.'))
+    if (a.notifications !== undefined) setting.set('notifications', bool(a.notifications, 'notifications'))
+    if (a.onboarded !== undefined) setting.set('onboarded', bool(a.onboarded, 'onboarded'))
+    if (a.autopilot !== undefined) {
+      const p = a.autopilot as Args
+      const next = autopilot()
+      for (const k of ['on', 'dns', 'wifi', 'security', 'restart'] as const) if (p[k] !== undefined) next[k] = bool(p[k], k)
+      for (const k of ['quietStart', 'quietEnd'] as const) if (p[k] !== undefined) next[k] = int(p[k], 'Hour', 0, 23)
+      if (next.quietStart === next.quietEnd) bad('Quiet hours need a start and a different end.')
+      setting.set('autopilot', next)
+    }
+    if (a.customDns !== undefined) {
+      if (!Array.isArray(a.customDns) || a.customDns.length > 10) bad('Keep up to 10 custom DNS servers.')
+      setting.set('customDns', (a.customDns as Args[]).map((c) => ({ name: text(c.name, 'Name', 40), ips: validIps(c.ips) })))
+    }
+    return { ok: true }
+  },
+  'POST /settings/app-lock': (a) => appLock.enable(bool(a.on, 'on')),
+
+  // tools
+  'GET /dns': () => ({ presets: PRESETS, last: lastRun<DnsResult[]>('dns') }),
+  'POST /dns/test': () => benchmarkDns((result, done, total) => emit('dns', { result, done, total })),
+  'POST /tools/lookup': (a) => lookup(host(a.host), a.server ? validIps([a.server])[0] : undefined),
+  'POST /tools/check': async () => quickCheck(await target()),
+  'POST /tools/ping': (a) => ping(host(a.host), 10),
+  'POST /tools/trace': (a) => traceroute(host(a.host)),
+  'POST /tools/mtu': () => findMtu(),
+  'GET /tools/public-ip': () => publicIp(),
+  'GET /tools/signal': () => wifiSignal(),
+  'POST /tools/scan': async () => {
+    const [near, own] = [await wifiScan(), await wifiSignal()]
+    return { near, own, best24: rateChannels(near, '2.4', own?.band === '2.4' ? own : undefined), best5: rateChannels(near, '5', own?.band === '5' ? own : undefined) }
+  },
+  'GET /speed': () => (db.prepare("SELECT data FROM runs WHERE kind = 'speed' ORDER BY id DESC LIMIT 30").all() as { data: string }[]).map((r) => JSON.parse(r.data)),
+  'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { db.prepare('INSERT INTO runs (at, kind, data) VALUES (?, ?, ?)').run(r.at, 'speed', JSON.stringify(r)); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.') }).finally(() => { speeding = null })),
+}
+/** Reachable while the app lock is on. */
+export const OPEN_WHILE_LOCKED = new Set(['GET /state', 'POST /unlock'])
