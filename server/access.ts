@@ -382,3 +382,5 @@ everyPoll(async () => {
     })
   }
 })
+// Without this a pause that was set before a restart, or a bedtime, waits for the next look: up to a minute late.
+everyPoll(async () => session.router && nextChange(session.router.id, new Date(), session.snapshot?.devices ?? []))

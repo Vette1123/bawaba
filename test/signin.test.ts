@@ -13,7 +13,7 @@ const { call } = await import('../server/calls.ts')
 const { db, setting } = await import('../server/db.ts')
 const { api } = await import('../server/api.ts')
 const { RouterError } = await import('../server/drivers/types.ts')
-const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session } = await import('../server/session.ts')
+const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session, wake } = await import('../server/session.ts')
 const { autoSignIn } = await import('../server/autosign.ts')
 const { ownIps } = await import('../server/os.ts')
 const { dnsFilters } = await import('../server/assistant.ts')
@@ -326,6 +326,16 @@ test('two homes with the same model at the same address stay two routers', async
   w.cur = null; w.mac = 'a hotel'
   await auto.tick()
   assert.deepEqual(w.tried, ['home'])
+})
+
+test('a pause from before a restart ends on time, not at the next look a minute later', async (t) => {
+  const { router } = await home(t)
+  await post('/device/pause', { mac: 'AA:BB:CC:DD:EE:02', minutes: 15 })
+  assert.deepEqual(offline(router), ['AA:BB:CC:DD:EE:02'])
+  db.prepare('UPDATE blocks SET until = ?').run(Date.now() + 700)
+  wake() // what a fresh start does. It sees the pause, which is not over yet
+  await new Promise((r) => setTimeout(r, 2_500))
+  assert.deepEqual(offline(router), [])
 })
 
 test('while Bawaba finds out which router this is, the first screen can already say it is signing in', async () => {
