@@ -16,6 +16,7 @@ import { Switch } from '@/components/ui/switch'
 import { call, post, refresh, useCall, useGet, type Scan, type Signal, type WifiNetwork } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
+import { WifiHours } from './router-more.tsx'
 
 /** The format phone cameras read to join a network. */
 const joinCode = (ssid: string, password: string | undefined, hidden: boolean | undefined) => {
@@ -172,6 +173,7 @@ export function Wifi({ snapshot }: ViewProps) {
       {caps.includes('wifi') && (wifi.error ? <Failure error={wifi.error} retry={() => void wifi.refetch()} /> : wifi.data
         ? <div className="grid items-stretch gap-5 lg:grid-cols-2">{wifi.data.map((n) => <Network key={`${n.id}:${JSON.stringify(n)}`} network={n} canSet={caps.includes('setWifi')} />)}</div>
         : <Loading rows={6} />)}
+      {caps.includes('wifiHours') && caps.includes('setWifiHours') && <WifiHours />}
       <Air />
       <Walk />
     </Page>

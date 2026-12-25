@@ -38,7 +38,7 @@ export function UsagePage({ snapshot }: ViewProps) {
       actions={<ToggleGroup type="single" variant="outline" value={String(days)} onValueChange={(v) => v && setDays(Number(v))}>{RANGES.map((n) => <ToggleGroupItem key={n} value={String(n)}>{t('use.range', { n })}</ToggleGroupItem>)}</ToggleGroup>}
     >
       <LiveSpeed snapshot={snapshot} />
-      {usage.error ? <Failure error={usage.error} retry={() => void usage.refetch()} /> : !usage.data ? <Loading rows={5} /> : total === 0 ? <p className="border-y py-10 text-center text-muted-foreground">{t('use.empty')}</p> : (
+      {usage.error ? <Failure error={usage.error} retry={() => void usage.refetch()} /> : !usage.data ? <Loading rows={5} /> : total === 0 ? <p className="border-y py-10 text-center text-muted-foreground">{t(snapshot?.router.family === 'any' ? 'use.empty.watch' : 'use.empty')}</p> : (
         <section>
           <p className="mb-4 text-lg font-medium">{t('use.total', { total: bytes(total), n: active, avg: bytes(total / active) })}</p>
           <ChartContainer dir="ltr" className="aspect-auto h-72 w-full" config={{ rx: { label: t('download'), color: 'var(--chart-1)' }, tx: { label: t('upload'), color: 'var(--chart-2)' } }}>

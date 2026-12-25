@@ -49,6 +49,16 @@ const interfaces = () => Object.values(networkInterfaces()).flat().filter((i) =>
 const hardware = () => { try { return execFileSync('/sbin/ifconfig', ['-a'], { encoding: 'utf8', timeout: 3000 }) } catch { return '' } }
 export const realMacs = () => new Set([...interfaces().map((i) => i.mac), ...[...hardware().matchAll(/\bether ([0-9a-f:]{17})/gi)].map((m) => m[1]!)].map((m) => m.toUpperCase()).filter((m) => m !== HIDDEN))
 export const ownIps = () => new Set(interfaces().map((i) => i.address))
+export const ownNetworks = (): { address: string; netmask: string }[] => interfaces().filter((i) => i.family === 'IPv4')
+/** Who this machine has heard from: `arp -anl`. */
+export const arpText = () => sh('/usr/sbin/arp', ['-anl'], 5000)
+/** One empty packet makes this machine look the address up, which is the question every device answers, even a silent one. */
+export async function knock(ips: string[]) {
+  const s = createSocket('udp4')
+  s.on('error', () => {})
+  await Promise.all(ips.map((ip) => new Promise<void>((r) => s.send(Buffer.alloc(0), 9, ip, () => r()))))
+  s.close()
+}
 
 export function gatewayIp(): Promise<string | null> {
   return new Promise((r) => execFile('/sbin/route', ['-n', 'get', 'default'], { timeout: 5000 }, (_e, out) => r(out?.match(/gateway: ([\d.]+)/)?.[1] ?? null)))

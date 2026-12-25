@@ -1,7 +1,10 @@
-import { Fingerprint, LoaderCircle } from 'lucide-react'
+import { useMutation } from '@tanstack/react-query'
+import { ArrowLeft, ChevronRight, Eye, Fingerprint, LoaderCircle, Plus } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { errorText, useAct } from '@/components/bits'
 import { Mark } from '@/components/mark'
+import { routerName, type Saved } from '@/components/routers'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -11,7 +14,7 @@ import { Switch } from '@/components/ui/switch'
 import { DEMO, post, refresh, useGet, useLive, type ApiError, type AppState } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { installed, IOS, phoneName } from '@/lib/pwa'
-import { go } from '@/lib/route'
+import { go, href } from '@/lib/route'
 import { QuietHours } from './assistant.tsx'
 import { DnsWants } from './dns.tsx'
 
@@ -39,14 +42,18 @@ type Found = { family: string; model: string } | null
 
 export function Connect({ state }: { state: AppState }) {
   const i = useI18n()
-  const { t, duration, has } = i
+  const { t, duration, has, ago } = i
+  const here = state.routers.find((r) => r.here)
   const [host, setHost] = useState(state.gateway ?? '192.168.1.1')
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('')
+  const [name, setName] = useState('')
   const [remember, setRemember] = useState(true)
   const [show, setShow] = useState(false)
   const [found, setFound] = useState<Found | undefined>()
   const [unreachable, setUnreachable] = useState(false)
+  // Someone with a saved router here wants that one. The form is for a new one, or for a password that changed.
+  const [form, setForm] = useState(!here)
   const pw = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -58,103 +65,159 @@ export function Connect({ state }: { state: AppState }) {
     return () => { live = false; clearTimeout(id) }
   }, [host])
 
-  const signIn = useAct(async (saved?: string) => {
-    await (saved ? post('/connect-saved', { id: saved }) : post('/connect', { host, username, password, remember }))
-    await refresh('/')
+  /** Everything but the password is known already. */
+  const [picked, setPicked] = useState<string | null>(null)
+  const retry = state.routers.find((r) => r.id === picked && r.host === host && r.saved && r.refused)
+  const fill = (r: Saved) => {
+    setPicked(r.id)
+    setHost(r.host); setUsername(r.username ?? 'admin'); setName(r.name ?? ''); setPassword(''); setForm(true)
+    setTimeout(() => pw.current?.focus(), 0)
+  }
+  const signIn = useMutation<void, ApiError, Saved | 'form' | 'watch' | 'again'>({
+    mutationFn: async (to) => {
+      await (to === 'form' ? post('/connect', { host, username, password, remember, name }) : to === 'watch' ? post('/connect', { host, name, watch: true }) : post('/connect-saved', to === 'again' ? { id: retry?.id, again: true } : { id: to.id }))
+      if (location.hash === href('connect')) go('home')
+      await refresh('/')
+    },
+    onError: (e, to) => { if (typeof to === 'object' && e.code === 'bad_credentials') { fill(to); void refresh('/state') } },
   })
-  const trust = useAct(async () => { await post('/trust', { id: state.routers.find((r) => r.host === host)?.id }); signIn.reset() })
-  const err = signIn.error as ApiError | null
-  const tries = err?.detail?.attemptsLeft as number | undefined
-  const wait = err?.detail?.seconds as number | undefined
+  const tried = signIn.variables, err = signIn.error
+  const tile = typeof tried === 'object' && err?.code !== 'bad_credentials' ? tried : null
+  const trust = useAct(async () => { await post('/trust', { id: err?.detail?.id }); signIn.reset() })
+  const why = err && (
+    <>
+      {errorText(err, { t, has })} {err.detail?.attemptsLeft !== undefined && t('connect.tries', { n: err.detail.attemptsLeft as number })} {err.detail?.seconds !== undefined && t('connect.wait', { time: duration(err.detail.seconds as number) })}
+      {err.code === 'cert_changed' && !!err.detail?.id && <Button type="button" variant="outline" size="sm" className="mt-2 flex" onClick={() => trust.mutate()}>{t('connect.trust')}</Button>}
+    </>
+  )
 
-  // Bawaba may be signing in by itself. The form steps aside until that ends, or until the owner wants another router.
+  // Bawaba may be signing in by itself. The page steps aside until that ends, or until the owner wants another router.
   useGet<AppState>('/state', { every: DEMO ? undefined : 2_000 })
   const { auto } = state
   const saved = state.routers.find((r) => r.id === auto?.id)
-  const [form, setForm] = useState(!auto?.trying)
-  useEffect(() => { if (!auto?.trying) setForm(true) }, [auto?.trying])
+  const [waiting, setWaiting] = useState(!!auto?.trying)
+  useEffect(() => { if (!auto?.trying) setWaiting(false) }, [auto?.trying])
 
-  const submit = (e: FormEvent) => { e.preventDefault(); if (!password) return pw.current?.focus(); signIn.mutate(undefined) }
+  const submit = (e: FormEvent) => { e.preventDefault(); if (!password) return pw.current?.focus(); signIn.mutate('form') }
+  // No driver signs in to this one, or nothing with a page answers: this Mac can still look after the network itself.
+  const watchOnly = found?.family === 'any' || (unreachable && host === state.gateway)
 
-  if (!form) {
+  if (waiting) {
     return (
       <Portal>
         <div className="flex flex-col items-center gap-2 py-8 text-center">
           <LoaderCircle className="mb-4 size-9 animate-spin text-brass" strokeWidth={1.5} aria-hidden />
           <h1 role="status">{t('connect.auto')}</h1>
-          <p className="max-w-full break-words text-muted-foreground">{t('connect.auto.to', { name: saved?.name ?? saved?.model ?? state.gateway ?? '' })}</p>
-          <Button variant="ghost" className="mt-5" onClick={() => setForm(true)}>{t('connect.auto.other')}</Button>
+          <p className="max-w-full break-words text-muted-foreground">{t('connect.auto.to', { name: saved ? routerName(saved) : state.gateway ?? '' })}</p>
+          <Button variant="ghost" className="mt-5" onClick={() => setWaiting(false)}>{t('connect.auto.other')}</Button>
         </div>
       </Portal>
     )
   }
   return (
     <Portal>
-      <h1>{t('connect.title')}</h1>
-      <p className="mt-1.5 min-h-12 text-muted-foreground" role="status">
-        {found === undefined ? t('connect.searching') : found ? t('connect.found', { model: found.model, host }) : t(unreachable ? 'connect.nothing' : 'connect.unknown', { host })}
-      </p>
-
+      {state.active && <Button variant="ghost" size="sm" className="-ms-3 mb-3" onClick={() => go('home')}><ArrowLeft className="rtl:rotate-180" aria-hidden />{t('back')}</Button>}
       {state.routers.length > 0 && (
-        <div className="mt-4 border-y py-4">
-          <h2 className="text-sm">{t('connect.saved')}</h2>
-          {auto?.code && !signIn.isPending && !err && <p role="status" className="mt-1.5 text-sm text-warn">{t('connect.auto.failed', { why: errorText({ code: auto.code } as ApiError, i) })}</p>}
-          <ul className="mt-2 flex flex-col gap-2">
-            {state.routers.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-3">
-                <span className="min-w-0"><span className="block truncate font-medium">{r.name ?? r.model}</span><span className="ltr text-sm text-muted-foreground">{r.host}</span></span>
-                <Button variant="secondary" disabled={signIn.isPending} onClick={() => signIn.mutate(r.id)}>{t('connect.go')}</Button>
-              </li>
-            ))}
+        <section>
+          <h1>{t('routers.title')}</h1>
+          <p className="mt-1.5 text-muted-foreground" role="status">
+            {auto?.code && !signIn.isPending && !err ? t('connect.auto.failed', { why: errorText({ code: auto.code } as ApiError, i) }) : here ? t('routers.on', { name: routerName(here) }) : t('routers.elsewhere')}
+          </p>
+          <ul className="mt-4 divide-y border-y">
+            {[...state.routers].sort((a, b) => Number(b.here) - Number(a.here)).map((r) => {
+              const busy = signIn.isPending && typeof tried === 'object' && tried.id === r.id
+              return (
+                <li key={r.id}>
+                  <button
+                    type="button" disabled={signIn.isPending} onClick={() => (r.id === state.active ? go('home') : r.saved && !r.refused ? signIn.mutate(r) : fill(r))}
+                    className="group -mx-3 flex min-h-16 w-[calc(100%+1.5rem)] items-center gap-3 rounded-md px-3 py-3 text-start transition-[background-color,scale] duration-150 hover:bg-accent active:scale-[0.99] disabled:pointer-events-none"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{routerName(r)}</span>
+                        {r.id === state.active ? <Badge variant="secondary">{t('routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
+                      </span>
+                      <span className="block text-sm text-muted-foreground">
+                        <span className="ltr">{r.name ? `${r.model} · ${r.host}` : r.host}</span> · {r.refused ? t('routers.refused') : r.saved ? ago(r.last_used) : t('routers.unsaved')}
+                      </span>
+                    </span>
+                    {busy ? <LoaderCircle className="size-5 shrink-0 animate-spin text-brass" aria-hidden /> : <ChevronRight className="size-5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" aria-hidden />}
+                  </button>
+                  {tile?.id === r.id && err && <FieldError className="pb-3">{why}</FieldError>}
+                </li>
+              )
+            })}
           </ul>
-        </div>
+          {!form && <Button variant="outline" size="lg" className="mt-5 h-11 w-full" onClick={() => setForm(true)}><Plus aria-hidden />{t('routers.add')}</Button>}
+        </section>
       )}
 
-      <form onSubmit={submit} className="mt-5">
-        <FieldGroup>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-            <Field>
-              <FieldLabel htmlFor="host">{t('connect.address')}</FieldLabel>
-              <Input id="host" dir="ltr" inputMode="decimal" autoComplete="off" value={host} onChange={(e) => setHost(e.target.value.trim())} />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="user">{t('connect.username')}</FieldLabel>
-              <Input id="user" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} />
-            </Field>
+      {form && (
+        <section className={state.routers.length > 0 ? 'mt-8' : undefined}>
+          {state.routers.length > 0 ? <h2>{t('routers.add')}</h2> : <h1>{t('connect.title')}</h1>}
+          <p className="mt-1.5 min-h-12 text-muted-foreground" role="status">
+            {found === undefined ? t('connect.searching') : found?.family === 'any' ? t('connect.unknown', { host }) : found ? t('connect.found', { model: found.model, host }) : t('connect.nothing', { host })}
+          </p>
+          <form onSubmit={submit} className="mt-4">
+            <FieldGroup>
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="host">{t('connect.address')}</FieldLabel>
+                  <Input id="host" dir="ltr" inputMode="decimal" autoComplete="off" value={host} onChange={(e) => setHost(e.target.value.trim())} />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="name">{t('connect.name')} <span className="font-normal text-muted-foreground">{t('optional')}</span></FieldLabel>
+                  <Input id="name" dir="auto" autoComplete="off" maxLength={40} placeholder={t('connect.name.example')} value={name} onChange={(e) => setName(e.target.value)} />
+                </Field>
+              </div>
+              {!watchOnly && (
+                <>
+                  <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="user">{t('connect.username')}</FieldLabel>
+                      <Input id="user" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={(e) => setUsername(e.target.value)} />
+                    </Field>
+                    <Field data-invalid={(!!err && !tile) || undefined}>
+                      <FieldLabel htmlFor="pw">{t('connect.password')}</FieldLabel>
+                      <InputGroup>
+                        <InputGroupInput ref={pw} id="pw" dir="ltr" type={show ? 'text' : 'password'} autoComplete="current-password" aria-invalid={(!!err && !tile) || undefined} aria-describedby="pw-hint" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        <InputGroupAddon align="inline-end"><InputGroupButton onClick={() => setShow(!show)}>{t(show ? 'hide' : 'show')}</InputGroupButton></InputGroupAddon>
+                      </InputGroup>
+                    </Field>
+                  </div>
+                  <div className="-mt-3">{err && !tile && tried !== 'watch' ? <FieldError id="pw-hint">{why}</FieldError> : <FieldDescription id="pw-hint">{t('connect.password.hint')}</FieldDescription>}</div>
+                  {retry && (
+                    <div className="border-y py-4 text-sm">
+                      <p className="text-muted-foreground">{t('routers.again.hint')}</p>
+                      <Button type="button" variant="outline" className="mt-2" disabled={signIn.isPending} onClick={() => signIn.mutate('again')}>{signIn.isPending && tried === 'again' && <LoaderCircle className="animate-spin" />}{t('routers.again')}</Button>
+                    </div>
+                  )}
+                  <Field orientation="horizontal">
+                    <Checkbox id="keep" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
+                    <FieldContent>
+                      <FieldLabel htmlFor="keep">{t('connect.remember')}</FieldLabel>
+                      <FieldDescription>{t('connect.remember.hint')}</FieldDescription>
+                    </FieldContent>
+                  </Field>
+                  <Button type="submit" size="lg" className="h-11" disabled={signIn.isPending || !found}>
+                    {signIn.isPending && tried === 'form' && <LoaderCircle className="animate-spin" />}{t('connect.go')}
+                  </Button>
+                </>
+              )}
+            </FieldGroup>
+          </form>
+          <div className={watchOnly ? 'mt-5' : 'mt-6 border-t pt-5'}>
+            <Button type="button" variant={watchOnly ? 'default' : 'outline'} size="lg" className="h-11 w-full" disabled={signIn.isPending || (!found && !watchOnly)} onClick={() => signIn.mutate('watch')}>
+              {signIn.isPending && tried === 'watch' ? <LoaderCircle className="animate-spin" /> : <Eye aria-hidden />}{t('connect.watch')}
+            </Button>
+            {err && tried === 'watch' ? <FieldError className="mt-2">{why}</FieldError> : <p className="mt-2 text-sm text-muted-foreground">{t('connect.watch.hint')}</p>}
+            {found?.family === 'any' && (
+              <p className="mt-3 text-sm">
+                <a className="font-medium underline underline-offset-4" target="_blank" rel="noreferrer" href={`https://github.com/Vette1123/bawaba/issues/new?title=${encodeURIComponent(`Router support: ${found.model === 'Router' ? '(model)' : found.model}`)}`}>{t('connect.ask')}</a>
+              </p>
+            )}
           </div>
-          <Field data-invalid={!!err || undefined}>
-            <FieldLabel htmlFor="pw">{t('connect.password')}</FieldLabel>
-            <InputGroup>
-              <InputGroupInput ref={pw} id="pw" dir="ltr" type={show ? 'text' : 'password'} autoComplete="current-password" aria-invalid={!!err || undefined} aria-describedby="pw-hint" value={password} onChange={(e) => setPassword(e.target.value)} />
-              <InputGroupAddon align="inline-end"><InputGroupButton onClick={() => setShow(!show)}>{t(show ? 'hide' : 'show')}</InputGroupButton></InputGroupAddon>
-            </InputGroup>
-            {err
-              ? (
-                <FieldError>
-                  {errorText(err, { t, has })} {tries !== undefined && t('connect.tries', { n: tries })} {wait !== undefined && t('connect.wait', { time: duration(wait) })}
-                  {err.code === 'cert_changed' && <Button type="button" variant="outline" size="sm" className="mt-2 flex" onClick={() => trust.mutate()}>{t('connect.trust')}</Button>}
-                </FieldError>
-              )
-              : <FieldDescription id="pw-hint">{t('connect.password.hint')}</FieldDescription>}
-          </Field>
-          <Field orientation="horizontal">
-            <Checkbox id="keep" checked={remember} onCheckedChange={(c) => setRemember(c === true)} />
-            <FieldContent>
-              <FieldLabel htmlFor="keep">{t('connect.remember')}</FieldLabel>
-              <FieldDescription>{t('connect.remember.hint')}</FieldDescription>
-            </FieldContent>
-          </Field>
-          <Button type="submit" size="lg" className="h-11" disabled={signIn.isPending || found === null}>
-            {signIn.isPending && <LoaderCircle className="animate-spin" />}{t('connect.go')}
-          </Button>
-        </FieldGroup>
-      </form>
-
-      {found === null && !unreachable && (
-        <div className="mt-6 border-t pt-4 text-sm">
-          <h2 className="text-sm">{t('connect.models')}</h2>
-          <p className="ltr mt-1 text-muted-foreground">{state.supported.flatMap((f) => f.models).join(', ')}</p>
-        </div>
+        </section>
       )}
     </Portal>
   )

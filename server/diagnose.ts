@@ -148,6 +148,7 @@ function router(ctx: Context): Finding[] {
     const off = (id: string, level: 'fix' | 'tip'): Finding => ({ id, key: id, area: 'security', level, data: {}, action: { method: 'setToggle', args: { id: t.id, value: '0' }, impact: 'none' } })
     if (t.id === 'remote_access' && t.value === '1') out.push(off('remote_access_on', 'fix'))
     if (t.id === 'upnp' && t.value === '1') out.push({ ...off('upnp_on', 'tip') })
+    if (t.id === 'firewall' && t.value === 'off' && t.options.includes('low')) out.push({ id: 'firewall_off', key: 'firewall_off', area: 'security', level: 'tip', data: {}, action: { method: 'setToggle', args: { id: t.id, value: 'low' }, impact: 'none' } })
   }
   const fresh = ctx.snapshot.devices.filter((d) => d.isNew && d.online)
   if (fresh.length) out.push({ id: 'new_devices', key: `new_devices:${fresh.map((d) => d.mac).sort().join()}`, area: 'devices', level: 'tip', data: { count: fresh.length, name: fresh[0]!.name || fresh[0]!.mac } })

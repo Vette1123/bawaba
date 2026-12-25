@@ -7,14 +7,18 @@ import { db, logEvent, setting } from './db.ts'
 import { families, identify } from './drivers/registry.ts'
 import { normMac, RouterError } from './drivers/types.ts'
 import { healthHistory } from './health.ts'
+import { provider } from './isp.ts'
+import { hasLogin, loadLogin } from './keychain.ts'
 import { nativeKey } from './native.ts'
 import { addPush, dropPush, pushKey, sendPush } from './notify.ts'
 import { newCode, phoneState, setPhone, unpair, type Caller } from './phone.ts'
 import { auto } from './autosign.ts'
-import { appRoot } from './os.ts'
+import { appRoot, authenticate } from './os.ts'
 import { FILTERS } from './dns-filters.ts'
-import { emit, gatewayIp, runJobs, savedRouters, session } from './session.ts'
+import { openAtLogin, opensAtLogin } from './startup.ts'
+import { emit, gatewayIp, hardwarePin, refused, runJobs, savedRouters, session } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
+import { macDns, setMacDns } from './tools/mac-dns.ts'
 import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
 import { speedTest, type SpeedResult } from './tools/speed.ts'
 
@@ -29,30 +33,32 @@ const id = () => session.need().router.id
 const target = async () => session.router?.host ?? (await gatewayIp()) ?? bad('No router found on this network.')
 let speeding: Promise<SpeedResult> | null = null
 
+/** The saved routers as the app shows them: which one this Mac is on, and which have a password waiting. */
+async function routers(gateway: string | null) {
+  const mac = (gateway && (await hardwarePin(gateway))?.slice(4)) || null
+  return Promise.all(savedRouters().map(async ({ pin: _pin, mac: own, ...r }) => ({ ...r, here: r.host === gateway && (!own || own === mac), saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id) })))
+}
+
 export const api: Record<string, Handler> = {
-  'GET /state': async (_, who) => ({
+  'GET /state': async (_, who) => { const gateway = await gatewayIp(); return {
     locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
     ...(!who.phone && appLock.locked ? {} : {
-      routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, auto: auto.status(), gateway: await gatewayIp(), nativeKey: who.phone ? '' : nativeKey,
+      routers: await routers(gateway), active: session.router?.id ?? null, auto: auto.status(), gateway, nativeKey: who.phone ? '' : nativeKey,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
-      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: appRoot },
+      settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), isp: provider(), atLogin: opensAtLogin(), root: appRoot },
     }),
-  }),
+  } },
   'POST /unlock': () => appLock.unlock(),
   'POST /lock': () => appLock.lock(),
 
   // routers
   'POST /identify': (a) => identify(privateIp(a.host, 'Router address')),
-  // Moving to another router: this one keeps nothing that only Bawaba would have ended.
   'POST /connect': async (a) => {
-    const host = privateIp(a.host, 'Router address'), creds = { username: text(a.username, 'Username', 64), password: str(a.password, 'Password') }
-    const go = () => session.connect(host, creds, a.remember !== false)
-    return session.router && session.router.host !== host ? leave(go) : go()
+    const host = privateIp(a.host, 'Router address')
+    const creds = a.watch === true ? null : { username: text(a.username, 'Username', 64), password: str(a.password, 'Password') }
+    return session.connect(host, creds, a.remember !== false, { name: str(a.name ?? '', 'Name', 40).trim() })
   },
-  'POST /connect-saved': (a) => {
-    const id = text(a.id, 'Router'), go = () => session.connectSaved(id)
-    return session.router && session.router.id !== id ? leave(go) : go()
-  },
+  'POST /connect-saved': (a) => session.connectSaved(text(a.id, 'Router'), a.again === true),
   // Always signs out. `left` names whoever the router would not let go of. Their record stays, so Devices still shows it after the next sign-in.
   'POST /disconnect': () => leave(async (left) => { await session.disconnect(); session.signedOut = true; return { left: left.map((d) => d.name) } }),
   'POST /forget': async (a) => {
@@ -60,6 +66,16 @@ export const api: Record<string, Handler> = {
     if (session.router?.id !== id) return session.forget(id)
     // Forgetting deletes the record of who is cut off, so it waits until nobody is.
     return leave(async (left, why) => { if (left.length) throw why; session.signedOut = true; return session.forget(id) })
+  },
+  'POST /router/rename': (a) => { session.rename(text(a.id, 'Router'), str(a.name, 'Name', 40).trim()); return { ok: true } },
+  // The owner's own login, to use on the router's page. Only on the Mac itself, and only after Touch ID.
+  'POST /router/login': async (a, who) => {
+    if (who.phone) throw new RouterError('invalid', 'Saved passwords are only shown on the Mac.')
+    const r = savedRouters().find((x) => x.id === a.id) ?? bad('That router is not saved here.')
+    if (!(await authenticate('show the password of a saved router'))) throw new RouterError('invalid', 'Not confirmed, so nothing was shown.')
+    const login = (await loadLogin(r.id)) ?? bad('No password is saved for this router.')
+    logEvent(r.id, 'login_shown')
+    return { username: login.username, password: login.password }
   },
   'POST /trust': (a) => { db.prepare('UPDATE routers SET pin = NULL WHERE id = ?').run(text(a.id, 'Router')); return { ok: true } },
   'POST /refresh': () => session.poll().then(() => session.snapshot),
@@ -118,11 +134,13 @@ export const api: Record<string, Handler> = {
   'POST /assistant/apply': (a) => apply(text(a.key, 'Recommendation', 400), 'user'),
   'POST /assistant/undo': (a) => undo(int(a.id, 'Change', 1, 1e9)),
   'POST /assistant/dismiss': (a) => dismiss(text(a.key, 'Recommendation', 400), a.on !== false),
-  'POST /settings': (a) => {
+  'POST /settings': (a, who) => {
+    if ((a.atLogin !== undefined || a.ai !== undefined) && who.phone) throw new RouterError('invalid', 'This is changed on the Mac.')
     if (a.dnsFilters !== undefined) setting.set('dnsFilters', Array.isArray(a.dnsFilters) && a.dnsFilters.every((f) => FILTERS.includes(f)) ? FILTERS.filter((f) => (a.dnsFilters as string[]).includes(f)) : bad('Unknown DNS filter.'))
     if (a.notifications !== undefined) setting.set('notifications', bool(a.notifications, 'notifications'))
     if (a.lang !== undefined) setting.set('lang', a.lang === 'ar' ? 'ar' : 'en')
     if (a.ai !== undefined) setting.set('ai', ['off', 'read', 'full'].includes(a.ai as string) ? a.ai : bad('Unknown AI access level.'))
+    if (a.atLogin !== undefined) openAtLogin(bool(a.atLogin, 'atLogin'))
     if (a.onboarded !== undefined) setting.set('onboarded', bool(a.onboarded, 'onboarded'))
     if (a.autopilot !== undefined) {
       const p = a.autopilot as Args
@@ -167,6 +185,15 @@ export const api: Record<string, Handler> = {
   'POST /tools/ping': (a) => ping(host(a.host), 10),
   'POST /tools/trace': (a) => traceroute(host(a.host)),
   'POST /tools/mtu': () => findMtu(),
+  // This Mac's own DNS, so a phone does not get to change it.
+  'GET /mac-dns': () => macDns(),
+  'POST /mac-dns': async (a, who) => {
+    if (who.phone) throw new RouterError('invalid', 'The DNS of the Mac is changed on the Mac.')
+    const ips = Array.isArray(a.ips) && !a.ips.length ? [] : validIps(a.ips), was = await macDns(), now = await setMacDns(ips)
+    // The old servers stay in the log, for an owner who had typed their own.
+    logEvent(session.router?.id ?? null, 'mac_dns', { dns: ips.join(', ') || null, was: was?.servers.join(', ') || null })
+    return now
+  },
   'GET /tools/public-ip': () => publicIp(),
   'GET /tools/signal': async (_, who) => {
     if (!who.mac) return wifiSignal()
@@ -185,4 +212,4 @@ export const api: Record<string, Handler> = {
 /** Reachable while the app lock is on. */
 export const OPEN_WHILE_LOCKED = new Set(['GET /state', 'POST /unlock'])
 /** A phone can do everything but decide who else gets in, or work the lock of the Mac. */
-export const MAC_ONLY = new Set(['GET /phone', 'POST /phone', 'POST /phone/code', 'POST /settings/app-lock', 'POST /unlock', 'POST /lock'])
+export const MAC_ONLY = new Set(['GET /phone', 'POST /phone', 'POST /phone/code', 'POST /settings/app-lock', 'POST /unlock', 'POST /lock', 'POST /trust'])

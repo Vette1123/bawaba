@@ -1,7 +1,7 @@
 {
   "name": "bawaba",
   "version": "0.1.0",
-  "description": "Control panel for WE (Telecom Egypt) home routers: block, pause and limit devices, find the fastest DNS on your line, fix slow Wi-Fi, use it from your phone, and let Claude debug it over MCP.",
+  "description": "Control panel for home routers in Egypt, from Huawei, ZTE, TP-Link, Tenda and more: block, pause and limit devices, find the fastest DNS on your line, fix slow Wi-Fi, use it from your phone, and let Claude debug it over MCP.",
   "license": "MIT",
   "author": "Mohamed Gado (https://www.mohamedgado.com)",
   "homepage": "https://bawaba.mohamedgado.com/",

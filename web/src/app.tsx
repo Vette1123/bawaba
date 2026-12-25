@@ -1,11 +1,13 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { Failure } from './components/bits.tsx'
+import { Safe } from './components/safe.tsx'
 import { Shell } from './components/shell.tsx'
 import { DEMO, me, useGet, useLive, useStream, type AppState } from './lib/api.ts'
 import { useI18n } from './lib/i18n.tsx'
 import { usePwa } from './lib/pwa.ts'
 import { useRoute } from './lib/route.ts'
+import { isp } from './lib/say.ts'
 import { Assistant } from './pages/assistant.tsx'
 import { Connect, Locked, Onboarding, Pair } from './pages/connect.tsx'
 import { Devices } from './pages/devices.tsx'
@@ -16,11 +18,12 @@ import { Log } from './pages/log.tsx'
 import { Mini } from './pages/mini.tsx'
 import { Router } from './pages/router.tsx'
 import { Settings } from './pages/settings.tsx'
+import { Sim } from './pages/sim.tsx'
 import { Tools } from './pages/tools.tsx'
 import { UsagePage } from './pages/usage.tsx'
 import { Wifi } from './pages/wifi.tsx'
 
-const VIEWS = { home: Home, assistant: Assistant, devices: Devices, dns: Dns, wifi: Wifi, usage: UsagePage, tools: Tools, router: Router, log: Log, settings: Settings, guide: Guide }
+const VIEWS = { home: Home, assistant: Assistant, devices: Devices, dns: Dns, wifi: Wifi, sim: Sim, usage: UsagePage, tools: Tools, router: Router, log: Log, settings: Settings, guide: Guide }
 
 const TITLE = document.title
 
@@ -30,6 +33,7 @@ export function App() {
   const state = useGet<AppState>('/state', { every: DEMO ? undefined : 20_000 })
   const s = state.data
   me.mac = s?.phone?.mac ?? null
+  isp.id = s?.settings?.isp ?? null
   const { update } = usePwa()
   useEffect(() => { if (update) toast(t('app.update'), { duration: Infinity, action: { label: t('app.update.go'), onClick: () => location.reload() } }) }, [update, t])
   const inside = !!s && !s.locked && !!s.active
@@ -38,7 +42,7 @@ export function App() {
 
   useEffect(() => {
     // The public demo keeps the page's own title, which is what search engines show.
-    document.title = route === 'mini' ? t('mini.title') : inside && route !== 'home' ? `${t(`nav.${route}`)} · Bawaba` : DEMO ? TITLE : 'Bawaba'
+    document.title = route === 'mini' ? t('mini.title') : inside && route !== 'home' && route !== 'connect' ? `${t(`nav.${route}`)} · Bawaba` : DEMO ? TITLE : 'Bawaba'
     scrollTo(0, 0)
   }, [route, inside, t])
 
@@ -46,9 +50,9 @@ export function App() {
   if (state.error && !s) return <main className="mx-auto max-w-xl px-6 pt-32"><Failure error={state.error} retry={() => void state.refetch()} /></main>
   if (!s) return null
   if (s.locked) return <Locked />
-  if (!s.active) return <Connect state={s} />
+  if (!s.active || route === 'connect') return <Connect state={s} />
   if (!s.settings.onboarded) return <Onboarding state={s} />
   if (route === 'mini') return <Mini />
   const View = VIEWS[route]
-  return <Shell state={s} snapshot={snap ?? null} route={route}><View key={route} state={s} snapshot={snap ?? null} /></Shell>
+  return <Shell state={s} snapshot={snap ?? null} route={route}><Safe key={route}><View state={s} snapshot={snap ?? null} /></Safe></Shell>
 }

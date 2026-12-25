@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Bawaba, router control",
   "short_name": "Bawaba",
-  "description": "See who is on your WE router, block, pause or slow them down, and fix the line.",
+  "description": "See who is on your home network, block, pause or slow them down, and fix the line.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

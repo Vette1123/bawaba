@@ -7,6 +7,8 @@ import { ApiError } from './api.ts'
  */
 const q = new URLSearchParams(location.search)
 const WORST = q.get('demo') === 'worst'
+/** `?demo=sim` is a 4G router, `?demo=watch` is any router without its password. */
+const SIM = q.get('demo') === 'sim' || WORST, WATCH = q.get('demo') === 'watch'
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR
 const start = Date.now()
 const wait = (ms: number) => new Promise((r) => setTimeout(r, q.has('fast') ? ms / 20 : ms))
@@ -42,18 +44,20 @@ let devices: DeviceView[] = (WORST ? UGLY : HOME).map(([name, hostname, band, rs
   connectedSec: mins * 60, isSelf: false, randomMac: false, isNew: false, pausedUntil: null, blockedBy: [], group: null, allowance: null, firstSeen: start - (30 + i * 11) * DAY, lastSeen: start, ...extra,
 }))
 
-const caps = ['line', 'wan', 'wifi', 'setWifi', 'lan', 'setLan', 'setBlocked', 'setLimit', 'blockedSites', 'setSiteBlocked', 'forwards', 'addForward', 'removeForward', 'toggles', 'setToggle', 'changePassword', 'reconnect', 'reboot']
+const caps = ['line', 'wan', 'wifi', 'setWifi', 'lan', 'setLan', 'setBlocked', 'setLimit', 'blockedSites', 'setSiteBlocked', 'forwards', 'addForward', 'removeForward', 'toggles', 'setToggle', 'changePassword', 'reconnect', 'reboot', 'wifiHours', 'setWifiHours', 'dmz', 'setDmz', 'ddns', 'setDdns', ...(SIM ? ['mobile', 'setNetwork', 'messages'] : [])]
 let ticks = 0
 let door: Snapshot['door'] = 'ask'
 let first: Snapshot['priority'] = WORST ? { mac: mac(16), mbps: 1, until: start + 23.9 * HOUR } : null
 const snapshot = (): Snapshot => {
   const n = ticks++
+  const sim = { kind: 'cellular' as const, up: true, mode: '4G+', operator: WORST ? 'Vodafone Egypt Telecommunications S.A.E.' : 'Vodafone', band: 'B3 + B7', rsrpDbm: Math.round((WORST ? -121 : -93) + 5 * noise(n)), rsrqDb: -11, sinrDb: Math.round((WORST ? -6 : 11) + 5 * noise(n + 9)), bars: WORST ? 1 : 4 }
   const wave = 14 + 9 * Math.sin(n / 5) + 7 * noise(n)
   return {
-    at: Date.now(), router: { id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase-on-the-second-floor' : null }, capabilities: caps, door, priority: first,
+    at: Date.now(), router: { id: 'demo', host: '192.168.1.1', family: WATCH ? 'any' : 'huawei-ont', model: 'DN8245V-56', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase-on-the-second-floor' : 'Home' }, capabilities: WATCH ? ['wan'] : caps, door, priority: first,
     info: { vendor: 'Huawei', model: 'DN8245V-56', firmware: 'V5R021 (demo)', serial: 'DEMO0000', uptimeSec: WORST ? 40_000_000 : 11 * 86_400 + 18_000, cpuPct: 12, memPct: WORST ? 99 : 58, temperatureC: WORST ? 88 : 47 },
-    devices, line: { kind: 'dsl', up: true, mode: 'VDSL2', downKbps: WORST ? 999_999 : 70_400, upKbps: 7_900, snrDownDb: WORST ? 2.1 : 9.4, snrUpDb: 8.2, attenuationDownDb: 14.5, crcDown: 12 },
+    devices, ...(WATCH ? {} : { line: SIM ? sim : { kind: 'dsl' as const, up: true, mode: 'VDSL2', downKbps: WORST ? 999_999 : 70_400, upKbps: 7_900, snrDownDb: WORST ? 2.1 : 9.4, snrUpDb: 8.2, attenuationDownDb: 14.5, crcDown: 12 } }),
     wan: { connected: true, type: 'PPPoE', ip: '203.0.113.24', rxBps: wave * 1e6 * (WORST ? 60 : 1), txBps: (1.4 + 1.1 * noise(n + 50)) * 1e6 },
+    ...(WATCH ? { info: { vendor: '', model: 'Router' }, wan: { connected: true }, devices: devices.map((d) => ({ ...d, band: 'unknown' as const, rssiDbm: undefined, connectedSec: undefined, limitDownMbps: undefined, blocked: false, blockedBy: [], pausedUntil: null, allowance: null })) } : {}),
     ...(WORST ? { error: { code: q.get('error') ?? 'unreachable', message: 'The router did not answer.' } } : {}),
   }
 }
@@ -99,7 +103,8 @@ let wifi: WifiNetwork[] = [
   { id: '2', band: '2.4', ssid: 'Lotus Home', enabled: true, hidden: false, password: 'demo-password-2', security: 'WPA2', securityOptions: ['WPA2', 'WPA2/WPA3', 'WPA3'], channel: 6, channelOptions: [0, 1, 6, 11], width: '20 MHz', widthOptions: ['20 MHz', '40 MHz'], powerPct: 100, maxClients: 32, wps: true },
 ]
 let lan: LanSettings = { routerIp: '192.168.1.1', subnet: '255.255.255.0', dhcpEnabled: true, rangeStart: '192.168.1.2', rangeEnd: '192.168.1.254', dnsAuto: false, dns: ['1.1.1.1', '1.0.0.1'] }
-let toggles: Toggle[] = [{ id: 'upnp', value: '1', options: ['0', '1'] }, { id: 'remote_access', value: '0', options: ['0', '1'] }, { id: 'led', value: '1', options: ['0', '1'] }, { id: 'firewall', value: 'Medium', options: ['Low', 'Medium', 'High'] }]
+let toggles: Toggle[] = [{ id: 'upnp', value: '1', options: ['0', '1'] }, { id: 'remote_access', value: '0', options: ['0', '1'] }, { id: 'led', value: '1', options: ['0', '1'] }, { id: 'firewall', value: 'low', options: ['off', 'low', 'high'] },
+  ...['dos_syn', 'dos_ping', 'dos_icmp_redirect', 'dos_land', 'dos_smurf', 'dos_winnuke', 'alg_ftp', 'alg_h323', 'alg_sip', 'alg_rtsp', 'alg_pptp', 'alg_ipsec'].map((id) => ({ id, value: id === 'dos_ping' ? '0' : '1', options: ['0', '1'] }))]
 let forwards: PortForward[] = [{ id: '1', name: 'PlayStation', enabled: true, protocol: 'UDP', externalStart: 3478, externalEnd: 3480, internalIp: '192.168.1.7', internalPort: 3478 }]
 let sites = WORST ? Array.from({ length: 24 }, (_, i) => `a-really-long-subdomain-name-number-${i}.of.some.deeply.nested.example.com`) : ['ads.example.com', 'casino.example.net']
 let schedules: Schedule[] = [{ id: 1, mac: mac(20), days: '0123456', start: 22 * 60, stop: 7 * 60, enabled: 1 }]
@@ -116,16 +121,20 @@ const GOOD: Finding[] = [
   { id: 'wifi_channel_good', key: 'ch5', area: 'wifi', level: 'good', data: { ssid: wifi[0]!.ssid, from: 36, band: '5' } },
 ]
 const score = (f: Finding[]) => Math.max(0, 100 - f.reduce((n, x) => n + { urgent: 30, fix: 10, tip: 3, good: 0 }[x.level], 0))
-let findings = WORST ? [{ id: 'check_offline', key: 'off', area: 'line', level: 'urgent', data: {} } as Finding, ...FIX, ...GOOD] : [...FIX, ...GOOD]
-let history: AssistantState['history'] = [{ id: 1, at: start - 2 * DAY, finding: 'remote_access_on', by: 'assistant', data: {}, result: 'applied', canUndo: true }]
+let findings = WORST ? [{ id: 'check_offline', key: 'off', area: 'line', level: 'urgent', data: {} } as Finding, ...FIX, ...GOOD] : WATCH ? [FIX[3]!, { id: 'dns_good', key: 'dns', area: 'dns', level: 'good', data: { to: 'Router automatic', toMs: 67 } } as Finding] : [...FIX, ...GOOD]
+let history: AssistantState['history'] = WATCH ? [] : [{ id: 1, at: start - 2 * DAY, finding: 'remote_access_on', by: 'assistant', data: {}, result: 'applied', canUndo: true }]
 let checkedAt = start - 3 * HOUR
 const report = () => ({ at: checkedAt, score: score(findings), findings, dns: results })
 
 const app: AppState = {
-  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'signing', 'refused'].includes(q.get('screen') ?? '') ? null : 'demo',
-  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : null, gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [{ id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, username: 'admin', last_used: start - HOUR }],
+  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'signing', 'refused', 'routers'].includes(q.get('screen') ?? '') ? null : 'demo',
+  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : null, gateway: '192.168.1.1', nativeKey: '', routers: q.get('screen') === 'connect' ? [] : [
+    { id: 'demo', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: 'Home', username: 'admin', last_used: start - HOUR, here: true, saved: true, refused: false },
+    { id: 'shop', host: '192.168.1.1', family: 'zte', model: 'ZXHN H188A', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase' : 'Shop', username: 'admin', last_used: start - 3 * DAY, here: false, saved: true, refused: WORST },
+    { id: 'family', host: '192.168.8.1', family: 'huawei-lte', model: 'B315s-608', name: WORST ? null : 'Family house', username: 'admin', last_used: start - 20 * DAY, here: false, saved: false, refused: false },
+  ],
   supported: [{ id: 'huawei-ont', models: ['DN8245V-56'] }],
-  settings: { notifications: true, appLock: false, dnsFilters: [], autopilot: { on: q.get('screen') !== 'onboarding', dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], onboarded: q.get('screen') !== 'onboarding', ai: 'read', root: '~/bawaba' },
+  settings: { notifications: true, appLock: false, dnsFilters: [], autopilot: { on: q.get('screen') !== 'onboarding', dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6 }, customDns: [], onboarded: q.get('screen') !== 'onboarding', ai: 'read', isp: 'we', atLogin: false, root: '~/bawaba' },
 }
 
 const e = (h: number, kind: string, data: LogEvent['data'] = {}): LogEvent => ({ id: Math.round(h * 1000), at: start - h * HOUR, kind, data })
@@ -159,7 +168,17 @@ const drop = (key: string) => { findings = findings.filter((f) => f.key !== key)
 
 // eslint-disable-next-line -- made-up requests answered by made-up data
 type Body = any
+let wifiHours = { enabled: false, start: 60, stop: 360, days: '0123456' }
+let dmz = { enabled: false, ip: '' }
+let ddns = { enabled: false, provider: '', host: '', username: '', providers: ['dyndns', 'easydns', 'no-ip'] }
+let mobile = { sim: 'ok' as const, roaming: false, monthRxBytes: 87.4e9, monthTxBytes: 6.1e9, network: 'auto', networkOptions: ['auto', '4G', '3G'] }
+const messages = [
+  { id: '2', from: 'Vodafone', text: 'باقي 42 جيجا من باقتك. الباقة بتتجدد يوم 1.', at: start - 5 * HOUR, unread: true },
+  { id: '1', from: WORST ? '+201000000000000000000' : '888', text: WORST ? `Your bundle was renewed. ${'https://example.com/a-very-long-link-without-any-spaces-at-all'.repeat(3)}` : 'Your 140 GB bundle was renewed. Enjoy.', at: start - 9 * DAY, unread: false },
+]
 const calls: Record<string, (a: Body) => unknown> = {
+  line: () => snapshot().line, mobile: () => mobile, messages: () => messages, setNetwork: (a) => { mobile = { ...mobile, network: a.network } },
+  wifiHours: () => wifiHours, setWifiHours: (a) => { wifiHours = a }, dmz: () => dmz, setDmz: (a) => { dmz = a }, ddns: () => ddns, setDdns: ({ password: _p, ...a }) => { ddns = a },
   wifi: () => wifi, lan: () => lan, toggles: () => toggles, forwards: () => forwards, blockedSites: () => sites,
   setWifi: (a) => { wifi = wifi.map((w) => (w.id === a.id ? { ...w, ...(a.patch as object) } : w)) },
   setLan: (a) => { lan = { ...lan, ...(a as object) }; drop('dns') },
@@ -170,11 +189,21 @@ const calls: Record<string, (a: Body) => unknown> = {
   removeForward: (a) => { forwards = forwards.filter((f) => f.id !== a.id) },
 }
 
+let macDns: string[] = WORST ? ['2606:4700:4700:0000:0000:0000:0000:1111', '2606:4700:4700:0000:0000:0000:0000:1001'] : []
 const routes: Record<string, (b: Body, p: URLSearchParams) => unknown> = {
   'GET /state': () => { if (q.get('screen') === 'pair') throw new ApiError('unpaired', ''); return { ...app, settings: { ...app.settings } } },
   'POST /identify': () => wait(500).then(() => ({ family: 'huawei-ont', model: 'DN8245V-56' })),
   'POST /connect': () => { throw new ApiError('bad_credentials', '', { attemptsLeft: 2 }) },
-  'POST /connect-saved': () => { app.active = 'demo' },
+  'POST /connect-saved': (b) => wait(700).then(() => {
+    const r = app.routers.find((x) => x.id === b.id)
+    if (r?.here) app.active = 'demo'
+    else throw new ApiError('elsewhere', '', { name: r?.name ?? r?.model ?? '' })
+  }),
+  'POST /router/rename': (b) => { app.routers = app.routers.map((r) => (r.id === b.id ? { ...r, name: b.name || null } : r)) },
+  'POST /router/login': () => wait(900).then(() => ({ username: 'admin', password: 'demo-password' })),
+  'POST /forget': (b) => { app.routers = app.routers.filter((r) => r.id !== b.id); if (b.id === app.active) app.active = null },
+  'GET /mac-dns': () => ({ service: 'Wi-Fi', servers: macDns }),
+  'POST /mac-dns': (b) => { macDns = b.ips; return { service: 'Wi-Fi', servers: macDns } },
   'POST /unlock': () => { app.locked = false },
   'POST /disconnect': () => { app.active = null; return { left: WORST ? devices.slice(0, 3).map((d) => d.name) : [] } },
   'POST /call': async (b) => { await wait(350); const f = calls[b.method as string]; if (f && /^(set|add|remove)/.test(b.method)) log(b.method, { ...(b.args as object) }); return f?.((b.args ?? {}) as Body) ?? { ok: true } },

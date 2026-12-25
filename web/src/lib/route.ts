@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from 'react'
 
-export const PAGES = ['home', 'assistant', 'devices', 'dns', 'wifi', 'usage', 'tools', 'router', 'log', 'settings', 'guide'] as const
+export const PAGES = ['home', 'assistant', 'devices', 'dns', 'wifi', 'sim', 'usage', 'tools', 'router', 'log', 'settings', 'guide'] as const
 export type Page = (typeof PAGES)[number]
-type Route = Page | 'mini'
+type Route = Page | 'mini' | 'connect'
 
 const parts = () => location.hash.replace(/^#\/?/, '').split('/')
 const read = (): Route => {
   const p = parts()[0] as Route
-  return p === 'mini' || PAGES.includes(p as Page) ? p : 'home'
+  return p === 'mini' || p === 'connect' || PAGES.includes(p as Page) ? p : 'home'
 }
 const listen = (cb: () => void) => {
   addEventListener('hashchange', cb)

@@ -1,7 +1,9 @@
+import { Plus } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { Confirm, CopyButton, Page, Section, useAct } from '@/components/bits'
+import { CopyButton, Page, Section, useAct } from '@/components/bits'
 import { PairPhones, ThisApp } from '@/components/phone'
+import { RouterList } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -10,6 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { get, post, refresh } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
+import { go } from '@/lib/route'
 import type { Lang } from '@/lib/say'
 
 function Snippet({ label, code }: { label: string; code: string }) {
@@ -25,7 +28,7 @@ function Snippet({ label, code }: { label: string; code: string }) {
 }
 
 export function Settings({ state, snapshot }: ViewProps) {
-  const { t, lang, setLang, ago } = useI18n()
+  const { t, lang, setLang } = useI18n()
   const { theme, setTheme } = useTheme()
   const s = state.settings
   const save = useAct(async (x: Record<string, unknown>) => { await post('/settings', x); await refresh('/state') })
@@ -37,7 +40,6 @@ export function Settings({ state, snapshot }: ViewProps) {
     const m = t('set.signout.left', { names: left.join(', ') })
     if (left.length) toast.warning(m, { duration: m.length * 70 })
   })
-  const forget = useAct(async (id: string) => { await post('/forget', { id }); await refresh('/state') })
   const cli = `${s.root}/server/cli.ts`
 
   return (
@@ -63,6 +65,10 @@ export function Settings({ state, snapshot }: ViewProps) {
               <Switch id="nt" checked={s.notifications} onCheckedChange={(notifications) => save.mutate({ notifications })} />
             </Field>
             {!AWAY && <Field orientation="horizontal" className="py-3">
+              <FieldContent><FieldLabel htmlFor="al">{t('set.login')}</FieldLabel><FieldDescription>{t('set.login.hint')}</FieldDescription></FieldContent>
+              <Switch id="al" checked={s.atLogin} disabled={save.isPending} onCheckedChange={(atLogin) => save.mutate({ atLogin })} />
+            </Field>}
+            {!AWAY && <Field orientation="horizontal" className="py-3">
               <FieldContent><FieldLabel htmlFor="lk">{t('set.lock')}</FieldLabel><FieldDescription>{t('set.lock.hint')}</FieldDescription></FieldContent>
               {s.appLock && <Button variant="ghost" size="sm" onClick={() => lockNow.mutate()}>{t('set.lock.now')}</Button>}
               <Switch id="lk" checked={s.appLock} disabled={lock.isPending} onCheckedChange={(on) => lock.mutate(on)} />
@@ -74,7 +80,7 @@ export function Settings({ state, snapshot }: ViewProps) {
         <ThisApp />
 
         <Section title={t('set.ai')} hint={t('set.ai.hint')} className="lg:col-span-2">
-          <ToggleGroup type="single" variant="outline" className="flex-wrap" aria-label={t('set.ai')} value={s.ai} onValueChange={(ai) => ai && save.mutate({ ai })}>
+          <ToggleGroup type="single" variant="outline" className="flex-wrap" aria-label={t('set.ai')} disabled={AWAY} value={s.ai} onValueChange={(ai) => ai && save.mutate({ ai })}>
             {(['off', 'read', 'full'] as const).map((v) => <ToggleGroupItem key={v} value={v}>{t(`set.ai.${v}`)}</ToggleGroupItem>)}
           </ToggleGroup>
           {s.ai !== 'off' && !AWAY && (
@@ -89,15 +95,8 @@ export function Settings({ state, snapshot }: ViewProps) {
           </div>
         </Section>
 
-        <Section title={t('set.routers')} className="lg:col-span-2" actions={<Button variant="outline" onClick={() => signOut.mutate()}>{t('set.signout')}</Button>}>
-          <ul className="divide-y border-y">
-            {state.routers.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-3 py-3">
-                <span className="min-w-0"><span className="block break-words font-medium">{r.name ?? r.model}</span><span className="text-sm text-muted-foreground"><span className="ltr">{r.host}</span>, {ago(r.last_used)}</span></span>
-                <Confirm destructive title={t('set.forget.title', { name: r.name ?? r.model })} body={t(r.id === state.active && !snapshot?.error ? 'set.forget.body' : 'set.forget.body.lost')} action={t('set.forget')} onConfirm={() => forget.mutate(r.id)}><Button variant="ghost" size="sm">{t('set.forget')}</Button></Confirm>
-              </li>
-            ))}
-          </ul>
+        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => go('connect')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t('set.signout')}</Button></>}>
+          <RouterList state={state} lost={!!snapshot?.error} />
         </Section>
       </div>
     </Page>

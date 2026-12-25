@@ -1,6 +1,6 @@
 # Bawaba (بوابة)
 
-Local web app that runs on the owner's Mac and manages the home router supplied by WE (Telecom Egypt).
+Local web app that runs on the owner's Mac and manages home routers used in Egypt, from any internet company.
 
 - **Platform:** web, served by the owner's Mac, installable on a phone
 - **Languages:** English and Arabic (full RTL)

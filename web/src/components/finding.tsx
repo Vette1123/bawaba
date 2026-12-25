@@ -12,7 +12,7 @@ const TONE = { urgent: 'text-bad', fix: 'text-warn', tip: 'text-jade', good: 'te
 /** Where the owner fixes what the assistant can't change by itself. */
 const PLACE: Record<string, Page> = {
   dns_faster: 'dns', dns_goal: 'dns', dns_failing: 'dns', wifi_channel: 'wifi', wps_on: 'wifi', wifi_open: 'wifi', wifi_old_security: 'wifi', wifi_weak_password: 'wifi', signal_weak: 'wifi',
-  bufferbloat: 'devices', new_devices: 'devices', outages: 'tools', speed_low: 'tools', check_line: 'tools', check_offline: 'tools', mtu_low: 'router', restart_due: 'router', upnp_on: 'router', remote_access_on: 'router',
+  bufferbloat: 'devices', new_devices: 'devices', outages: 'tools', speed_low: 'tools', check_line: 'tools', check_offline: 'tools', mtu_low: 'router', restart_due: 'router', firewall_off: 'router', upnp_on: 'router', remote_access_on: 'router',
 }
 
 export const useFindingText = () => {

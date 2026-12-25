@@ -10,7 +10,7 @@ export type { DnsFilter }
 export type { DnsResult, DnsPreset } from '../../../server/tools/dns.ts'
 export type { SpeedResult } from '../../../server/tools/speed.ts'
 export type { Signal, Neighbor, Verdict, PingStats } from '../../../server/tools/net.ts'
-export type { WifiNetwork, LanSettings, PortForward, Toggle } from '../../../server/drivers/types.ts'
+export type { Ddns, Dmz, LineStats, MobileInfo, OffHours, Sms, WifiNetwork, LanSettings, PortForward, Toggle } from '../../../server/drivers/types.ts'
 export type { Schedule } from '../../../server/access.ts'
 
 export const DEMO = import.meta.env.VITE_DEMO === '1' || new URLSearchParams(location.search).has('demo')
@@ -52,8 +52,8 @@ export const queryClient = new QueryClient({ defaultOptions: { queries: { retry:
 export const refresh = (...paths: string[]) => Promise.all(paths.map((p) => queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith(p) })))
 export const useGet = <T>(path: string, opts: { enabled?: boolean; every?: number } = {}) =>
   useQuery<T, ApiError>({ queryKey: [path], queryFn: () => get<T>(path), enabled: opts.enabled ?? true, refetchInterval: opts.every, placeholderData: keepPreviousData })
-export const useCall = <T>(method: string, enabled = true) =>
-  useQuery<T, ApiError>({ queryKey: [`call:${method}`], queryFn: () => call<T>(method), enabled })
+export const useCall = <T>(method: string, enabled = true, every?: number) =>
+  useQuery<T, ApiError>({ queryKey: [`call:${method}`], queryFn: () => call<T>(method), enabled, refetchInterval: every })
 
 // ---- live stream
 
@@ -99,11 +99,15 @@ export interface AppState {
   auto: import('../../../server/autosign.ts').AutoStatus | null
   gateway: string | null
   nativeKey: string
-  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number }[]
+  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number; /** This Mac is on it now. */ here: boolean; /** Its password is in the Keychain. */ saved: boolean; /** The router said no to it last time. */ refused: boolean }[]
   supported: { id: string; models: string[] }[]
   settings: {
     notifications: boolean; appLock: boolean; dnsFilters: DnsFilter[]; autopilot: import('../../../server/diagnose.ts').Autopilot
-    customDns: { name: string; ips: string[] }[]; onboarded: boolean; ai: 'off' | 'read' | 'full'; root: string
+    customDns: { name: string; ips: string[] }[]; onboarded: boolean; ai: 'off' | 'read' | 'full'; /** The company behind this line, once known. */
+    isp: import('./say.ts').Isp | null
+    /** Opens when the owner signs in to the Mac. */
+    atLogin: boolean
+    root: string
   }
 }
 export interface Health { points: { at: number; gw: number | null; net: number | null; loss: number }[]; outages: { at: number; minutes: number }[] }

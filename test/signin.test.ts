@@ -13,7 +13,7 @@ const { call } = await import('../server/calls.ts')
 const { db, setting } = await import('../server/db.ts')
 const { api } = await import('../server/api.ts')
 const { RouterError } = await import('../server/drivers/types.ts')
-const { findSelf, pinFor, runJobs, selfMacs, session } = await import('../server/session.ts')
+const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session } = await import('../server/session.ts')
 const { autoSignIn } = await import('../server/autosign.ts')
 const { dnsFilters } = await import('../server/assistant.ts')
 const post = (path: string, body = {}) => (api[`POST ${path}`] as (a: object, who: object) => Promise<unknown>)(body, {})
@@ -291,7 +291,7 @@ test('the choice made in the first version still counts', () => {
 function wander() {
   const w = {
     ip: '192.168.1.1' as string | null, mac: 'home' as string | null, time: 0, cur: null as { id: string; gone: boolean } | null, out: false, tried: [] as string[],
-    fail: null as InstanceType<typeof RouterError> | null, saved: [{ id: 'office', host: '192.168.8.1' }, { id: 'home', host: '192.168.1.1' }],
+    fail: null as InstanceType<typeof RouterError> | null, saved: [{ id: 'office', host: '192.168.8.1' }, { id: 'home', host: '192.168.1.1' }] as { id: string; host: string; mac?: string }[],
   }
   const auto = autoSignIn({
     here: async () => ({ ip: w.ip, mac: w.mac }), saved: () => w.saved, current: () => w.cur, signedOut: () => w.out, now: () => w.time,
@@ -299,6 +299,41 @@ function wander() {
   })
   return { w, auto }
 }
+
+test('two homes with the same model at the same address stay two routers', async () => {
+  const at = (id: string, mac: string | null) => ({ id, host: '192.168.1.1', family: 'zte', mac })
+  const home = at('home', 'a:b:c:1:2:3'), shop = at('shop', 'a:b:c:9:9:9'), old = at('old', null)
+  assert.equal(sameRouter([shop, home], '192.168.1.1', 'zte', 'a:b:c:1:2:3'), home)
+  assert.equal(sameRouter([shop, home], '192.168.1.1', 'zte', 'f:f:f:f:f:f'), undefined) // a third home is a new entry
+  assert.equal(sameRouter([shop, old], '192.168.1.1', 'zte', 'a:b:c:1:2:3'), old) // saved before hardware addresses were kept
+  assert.equal(sameRouter([home], '192.168.1.1', 'huawei-ont', 'a:b:c:1:2:3'), undefined)
+  // By itself Bawaba only signs in to the one this Mac is really on.
+  const { w, auto } = wander()
+  w.saved = [{ id: 'shop', host: '192.168.1.1', mac: 'shop' }, { id: 'home', host: '192.168.1.1', mac: 'home' }]
+  await auto.tick()
+  assert.deepEqual(w.tried, ['home'])
+  w.cur = null; w.mac = 'a hotel'
+  await auto.tick()
+  assert.deepEqual(w.tried, ['home'])
+})
+
+test('a router keeps the name its owner gave it, and an empty name brings the model back', async (t) => {
+  db.prepare("INSERT INTO routers (id, host, family, model, last_used) VALUES ('r', '127.0.0.1', 'huawei-ont', 'DN8245V-56', 0)").run()
+  t.after(() => db.exec("DELETE FROM routers WHERE id = 'r'"))
+  await home(t)
+  await post('/router/rename', { id: 'r', name: '  بيت العيلة ' })
+  assert.equal(savedRouters().find((r) => r.id === 'r')!.name, 'بيت العيلة')
+  assert.equal(session.snapshot!.router.name, 'بيت العيلة')
+  await session.poll()
+  assert.equal(session.snapshot!.router.name, 'بيت العيلة')
+  await post('/router/rename', { id: 'r', name: '' })
+  assert.equal(session.snapshot!.router.name, null)
+  await assert.rejects(async () => post('/router/rename', { id: 'nobody', name: 'x' }), { code: 'invalid' })
+})
+
+test('a phone can never read a saved password', async () => {
+  await assert.rejects((api['POST /router/login'] as (a: object, who: object) => Promise<unknown>)({ id: 'r' }, { phone: 1 }), { code: 'invalid' })
+})
 
 test('a double tap shares one sign-in, but another router or password is never answered with its result', async () => {
   // Nothing answers on this address, so every real attempt fails with an error of its own.
@@ -359,4 +394,44 @@ test('with a VPN on or the Wi-Fi still joining, the last router used gets a quie
   w.ip = '192.168.1.1'; w.mac = 'home'; w.fail = null
   await auto.tick()
   assert.deepEqual(w.tried, ['office', 'home'])
+})
+
+test('another router at the same address is asked nothing, so it never gets this one’s password', async (t) => {
+  const { router, round } = await home(t)
+  session.router!.mac = 'aa:1'
+  const real = session.hardware
+  t.after(() => { session.hardware = real })
+  session.hardware = async () => 'mac:aa:1'
+  await round()
+  assert.ok(!session.snapshot!.error)
+  const seen = router.logins
+  let hits = 0
+  session.hardware = async () => { hits++; return 'mac:bb:2' }
+  const driver = session.driver!
+  for (const m of ['devices', 'lan', 'login'] as const) (driver as unknown as Record<string, unknown>)[m] = async () => assert.fail(`asked for ${m}`)
+  await session.poll()
+  assert.equal((session.snapshot as { error?: { code: string } } | null)?.error?.code, 'elsewhere')
+  await assert.rejects(call('lan'), { code: 'elsewhere' })
+  assert.equal(router.logins, seen)
+  assert.ok(hits >= 2)
+  // A lookup that finds nothing is no reason to stop.
+  session.hardware = async () => null
+  await assert.rejects(call('lan'), /asked for lan/)
+})
+
+test('another home with the same address moves Bawaba to its own router, once', async () => {
+  const { w, auto } = wander()
+  w.saved = [{ id: 'home', host: '192.168.1.1', mac: 'h' }, { id: 'parents', host: '192.168.1.1', mac: 'p' }]
+  w.cur = { id: 'home', gone: false }; w.mac = 'h'
+  await auto.tick()
+  w.mac = 'p'; w.fail = new RouterError('bad_credentials', 'no')
+  await auto.tick(); await auto.tick(); await auto.tick()
+  assert.deepEqual(w.tried, ['parents'])
+})
+
+test('a phone cannot open the door to AI apps or change what starts on the Mac', async () => {
+  const { MAC_ONLY } = await import('../server/api.ts')
+  assert.ok(MAC_ONLY.has('POST /trust'))
+  for (const body of [{ ai: 'full' }, { atLogin: true }, { atLogin: false }]) assert.throws(() => (api['POST /settings'] as (a: object, who: object) => unknown)(body, { phone: 1 }), { code: 'invalid' })
+  assert.throws(() => (api['POST /settings'] as (a: object, who: object) => unknown)({ atLogin: 'yes' }, {}), { code: 'invalid' })
 })

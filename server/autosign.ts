@@ -1,6 +1,5 @@
-import { leave } from './access.ts'
 import type { RouterError } from './drivers/types.ts'
-import { gatewayIp, placeOf } from './os.ts'
+import { gatewayIp, hardwarePin, placeOf } from './os.ts'
 import { savedRouters, session } from './session.ts'
 
 export interface AutoStatus { id: string; trying: boolean; code?: string }
@@ -8,11 +7,11 @@ export interface AutoStatus { id: string; trying: boolean; code?: string }
 /** Signs in by itself to the saved router this Mac is on: when Bawaba starts, and when the Mac joins another network. */
 export function autoSignIn(on: {
   /** The router this Mac goes through right now, and its hardware address: two homes can both use 192.168.1.1. */
-  here: () => Promise<{ ip: string | null; mac: string | null }>
-  saved: () => { id: string; host: string }[]
+  here: () => Promise<{ ip: string | null; mac: string | null; place?: string | null }>
+  saved: () => { id: string; host: string; mac?: string | null }[]
   /** Who is signed in, and whether that router stopped answering. */
   current: () => { id: string; gone: boolean } | null
-  /** The owner pressed "Sign out" and wants to stay out. */
+  /** The owner pressed "Sign out" and wants to stay out, or is signing in right now. */
   signedOut: () => boolean
   signIn: (id: string) => Promise<unknown>
   now?: () => number
@@ -25,17 +24,21 @@ export function autoSignIn(on: {
       if (busy) return
       busy = true
       try {
-        const { ip, mac } = await on.here()
-        const at = ip && mac ? `${ip} ${mac}` : null
+        const { ip, mac, place: spot = mac } = await on.here()
+        const at = ip && spot ? `${ip} ${spot}` : null
         const cur = on.current()
-        if (cur && !cur.gone) { place = at ?? place; status = null; return }
+        const mine = cur && on.saved().find((r) => r.id === cur.id)
+        // Another home, another router, the same address.
+        const swapped = !!(mine?.mac && mac && mine.host === ip && mine.mac !== mac)
+        if (cur && !cur.gone && !swapped) { place = at ?? place; status = null; return }
         if (on.signedOut()) { status = null; return }
         const moved = at !== null && at !== place
         // A router that restarts is still the owner's choice. Only another network moves Bawaba on.
         if (!moved && (cur || now() < next)) return
-        const local = on.saved().find((r) => r.host === ip)
-        // With a VPN on, the way out is not the router, so the last one used is still worth a try.
-        const r = local ?? (cur ? undefined : on.saved()[0])
+        // A router known by its hardware address is only itself. The others are checked when signing in.
+        const local = on.saved().filter((r) => r.host === ip && (!r.mac || r.mac === mac)).sort((a, b) => Number(b.mac === mac) - Number(a.mac === mac))[0]
+        // With a VPN on, the way out is not the router, so the last one used is still worth a try. A known address with other hardware is another home.
+        const r = local ?? (cur || on.saved().some((x) => x.host === ip) ? undefined : on.saved()[0])
         if (!r || r.id === cur?.id) return
         place = at ?? place
         status = local ? { id: r.id, trying: true } : null
@@ -57,11 +60,14 @@ export function autoSignIn(on: {
 }
 
 export const auto = autoSignIn({
-  here: async () => { const ip = await gatewayIp(); return { ip, mac: ip && (await placeOf(ip)) } },
+  here: async () => {
+    const ip = await gatewayIp()
+    return { ip, mac: (ip && (await hardwarePin(ip))?.slice(4)) || null, place: ip && (await placeOf(ip)) }
+  },
   saved: savedRouters,
-  current: () => session.router && { id: session.router.id, gone: session.snapshot?.error?.code === 'unreachable' },
-  signedOut: () => session.signedOut,
-  signIn: (id) => leave(() => session.connectSaved(id)).then(
+  current: () => session.router && { id: session.router.id, gone: ['unreachable', 'elsewhere'].includes(session.snapshot?.error?.code ?? '') },
+  signedOut: () => session.signedOut || session.connecting,
+  signIn: (id) => session.connectSaved(id).then(
     () => console.log('Signed in to the router.'),
     (e: Error) => { console.log(`Not signed in: ${e.message}`); throw e },
   ),

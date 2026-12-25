@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink } from 'lucide-react'
+import { ArrowRight, ChevronDown, ExternalLink } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Confirm, Facts, Failure, Loading, Page, Section, useAct } from '@/components/bits'
 import type { ViewProps } from '@/components/shell'
@@ -12,14 +12,10 @@ import { call, DEMO, refresh, useCall, type LanSettings, type PortForward, type 
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
+import { go } from '@/lib/route'
+import { DmzHost, DynamicName, useChange } from './router-more.tsx'
 
 type Caps = { has: (c: string) => boolean }
-
-/** One change to the router, then a fresh read of the setting it touched. */
-const useChange = (reads: string) => {
-  const { t } = useI18n()
-  return useAct(async ([method, args]: [string, Record<string, unknown>]) => { await call(method, args); await refresh(`call:${reads}`) }, t('saved'))
-}
 
 function Lan() {
   const { t } = useI18n()
@@ -51,17 +47,26 @@ function Switches({ canSet }: { canSet: boolean }) {
   const { data, error, refetch } = useCall<Toggle[]>('toggles')
   const act = useChange('toggles')
   if (data && !data.length) return null
+  const row = (x: Toggle) => (
+      <Field key={x.id} orientation="horizontal" className="items-center! py-3">
+        <FieldContent><FieldLabel htmlFor={x.id}>{has(`rt.t.${x.id}`) ? t(`rt.t.${x.id}` as Key) : x.id}</FieldLabel></FieldContent>
+        {x.options.join() === '0,1'
+          ? <Switch id={x.id} disabled={!canSet || act.isPending} checked={x.value === '1'} onCheckedChange={(v) => act.mutate(['setToggle', { id: x.id, value: v ? '1' : '0' }])} />
+          : <Select disabled={!canSet || act.isPending} value={x.value} onValueChange={(value) => act.mutate(['setToggle', { id: x.id, value }])}><SelectTrigger id={x.id}><SelectValue /></SelectTrigger><SelectContent>{x.options.map((o) => <SelectItem key={o} value={o} disabled={o === 'schedule' || o === 'standard'}>{has(`rt.o.${o.toLowerCase()}`) ? t(`rt.o.${o.toLowerCase()}` as Key) : o}</SelectItem>)}</SelectContent></Select>}
+      </Field>
+  )
+  const group = (prefix: string) => data?.filter((x) => x.id.startsWith(prefix)) ?? []
   return (
     <Section title={t('rt.switches')}>
       {error ? <Failure error={error} retry={() => void refetch()} /> : !data ? <Loading /> : (
         <div className="divide-y border-y">
-          {data.map((x) => (
-            <Field key={x.id} orientation="horizontal" className="py-3">
-              <FieldContent><FieldLabel htmlFor={x.id}>{has(`rt.t.${x.id}`) ? t(`rt.t.${x.id}` as Key) : x.id}</FieldLabel></FieldContent>
-              {x.options.join() === '0,1'
-                ? <Switch id={x.id} disabled={!canSet || act.isPending} checked={x.value === '1'} onCheckedChange={(v) => act.mutate(['setToggle', { id: x.id, value: v ? '1' : '0' }])} />
-                : <Select disabled={!canSet || act.isPending} value={x.value} onValueChange={(value) => act.mutate(['setToggle', { id: x.id, value }])}><SelectTrigger id={x.id}><SelectValue /></SelectTrigger><SelectContent>{x.options.map((o) => <SelectItem key={o} value={o}>{o}</SelectItem>)}</SelectContent></Select>}
-            </Field>
+          {data.filter((x) => !/^(alg|dos)_/.test(x.id)).map(row)}
+          {(['dos', 'alg'] as const).map((k) => group(`${k}_`).length > 0 && (
+            <details key={k} className="group py-3">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 rounded-sm font-medium [&::-webkit-details-marker]:hidden">{t(`rt.${k}`)}<ChevronDown aria-hidden className="size-4 shrink-0 text-brass transition-transform duration-150 group-open:rotate-180" /></summary>
+              <p className="mt-1 max-w-[62ch] text-sm text-muted-foreground">{t(`rt.${k}.hint`)}</p>
+              <div className="mt-2 divide-y border-t">{group(`${k}_`).map(row)}</div>
+            </details>
           ))}
         </div>
       )}
@@ -160,23 +165,37 @@ export function Router({ state, snapshot: s }: ViewProps) {
   return (
     <Page title={t('nav.router')}>
       <div className="grid grid-cols-1 gap-x-14 gap-y-12 lg:grid-cols-2">
-        <Section title={t('rt.info')}>
-          <Facts className="border-y" rows={[
-            [t('rt.hardware'), <span className="ltr">{[i?.vendor, i?.model ?? s.router.model, i?.hardware].filter(Boolean).join(' ')}</span>],
-            [t('rt.firmware'), i?.firmware && <span className="ltr">{i.firmware}</span>],
-            [t('rt.serial'), i?.serial && <span className="ltr">{i.serial}</span>],
-            [t('connect.address'), <span className="ltr">{s.router.host}</span>],
-            [t('tool.ip'), s.wan?.ip && <span className="ltr">{s.wan.ip}</span>],
-            [t('home.uptime'), i?.uptimeSec && duration(i.uptimeSec)],
-            [t('rt.temp'), i?.temperatureC !== undefined ? `${num(i.temperatureC)}°C` : null, (i?.temperatureC ?? 0) >= 75 ? 'warn' : undefined],
-          ]} />
-        </Section>
-        {(caps.has('reboot') || caps.has('reconnect') || caps.has('changePassword')) && <Power caps={caps} />}
-        {caps.has('lan') && caps.has('setLan') && <Lan />}
-        {caps.has('toggles') && <Switches canSet={caps.has('setToggle')} />}
-        {caps.has('forwards') && <Ports caps={caps} devices={s.devices.filter((d) => d.ip)} />}
-        {caps.has('blockedSites') && <Sites canSet={caps.has('setSiteBlocked')} />}
+        <div className="flex min-w-0 flex-col gap-12">
+          <Section title={t('rt.info')} hint={!['huawei-ont', 'any'].includes(s.router.family) && <>{t('rt.untried')} <a className="underline" href="https://github.com/Vette1123/bawaba/issues/new?title=Router%20report" target="_blank" rel="noreferrer">{t('rt.untried.tell')}</a></>}>
+            <Facts className="border-y" rows={[
+              [t('rt.hardware'), <span className="ltr">{[i?.vendor, i?.model ?? s.router.model, i?.hardware].filter(Boolean).join(' ')}</span>],
+              [t('rt.firmware'), i?.firmware && <span className="ltr">{i.firmware}</span>],
+              [t('rt.serial'), i?.serial && <span className="ltr">{i.serial}</span>],
+              [t('connect.address'), <span className="ltr">{s.router.host}</span>],
+              [t('tool.ip'), s.wan?.ip && <span className="ltr">{s.wan.ip}</span>],
+              [t('home.uptime'), i?.uptimeSec && duration(i.uptimeSec)],
+              [t('rt.temp'), i?.temperatureC !== undefined ? `${num(i.temperatureC)}°C` : null, (i?.temperatureC ?? 0) >= 75 ? 'warn' : undefined],
+            ]} />
+          </Section>
+          {caps.has('lan') && caps.has('setLan') && <Lan />}
+          {caps.has('forwards') && <Ports caps={caps} devices={s.devices.filter((d) => d.ip)} />}
+        </div>
+        <div className="flex min-w-0 flex-col gap-12">
+          {(caps.has('reboot') || caps.has('reconnect') || caps.has('changePassword')) && <Power caps={caps} />}
+          {caps.has('toggles') && <Switches canSet={caps.has('setToggle')} />}
+          {caps.has('dmz') && caps.has('setDmz') && <DmzHost devices={s.devices.filter((d) => d.ip)} />}
+          {caps.has('ddns') && caps.has('setDdns') && <DynamicName />}
+          {caps.has('blockedSites') && <Sites canSet={caps.has('setSiteBlocked')} />}
+        </div>
       </div>
+      {s.router.family === 'any' && (
+        <Section title={t('rt.watch')} hint={t('rt.watch.hint')}>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => go('connect')}>{t('rt.watch.sign')}</Button>
+            <Button variant="outline" asChild><a href={`http://${s.router.host}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />{t('routers.page')}</a></Button>
+          </div>
+        </Section>
+      )}
       {caps.has('native') && !DEMO && !AWAY && (
         <Section
           title={t('rt.native')} hint={t('rt.native.hint')}

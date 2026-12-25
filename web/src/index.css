@@ -122,6 +122,7 @@
   html { background: var(--door); font-size: 15px; -webkit-font-smoothing: antialiased; }
   #root { @apply min-h-dvh bg-background; }
   body { @apply font-sans text-foreground; overflow-wrap: break-word; font-weight: 380; line-height: 1.55; font-feature-settings: "tnum"; }
+  p { text-wrap: pretty; }
   h1 { font-weight: 560; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }
   h2 { font-weight: 540; font-size: 1.1rem; line-height: 1.35; }
   h3 { font-weight: 520; font-size: 0.95rem; }

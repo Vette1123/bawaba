@@ -52,6 +52,9 @@ export function Devices({ snapshot }: ViewProps) {
   const cut = all.some((d) => d.blockedBy.includes('everyone'))
   const others = all.filter((d) => d.online && !isMine(d) && !isOff(d)).length
 
+  // A router that reports neither gets no empty columns.
+  const knows = { signal: all.some((d) => d.rssiDbm !== undefined), time: shown.some((d) => d.connectedSec !== undefined || !d.online) }
+
   return (
     <Page
       title={t('nav.devices')}
@@ -135,8 +138,8 @@ export function Devices({ snapshot }: ViewProps) {
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('dev.col.device')}</TableHead>
-                  <TableHead className="hidden w-40 md:table-cell">{t('dev.col.signal')}</TableHead>
-                  <TableHead className="hidden w-56 lg:table-cell">{t('dev.col.time')}</TableHead>
+                  {knows.signal && <TableHead className="hidden w-40 md:table-cell">{t('dev.col.signal')}</TableHead>}
+                  {knows.time && <TableHead className="hidden w-56 lg:table-cell">{t('dev.col.time')}</TableHead>}
                   {canBlock && <TableHead className="w-36 text-end min-[360px]:w-40 sm:w-60">{t('dev.col.internet')}</TableHead>}
                 </TableRow>
               </TableHeader>
@@ -144,13 +147,13 @@ export function Devices({ snapshot }: ViewProps) {
                 {shown.map((d) => (
                   <TableRow key={d.mac}>
                     <TableCell className="py-3 whitespace-normal"><DeviceName device={d} onOpen={() => setOpen(d.mac)} /></TableCell>
-                    <TableCell className="hidden md:table-cell">{d.online && d.rssiDbm !== undefined ? <SignalBars rssi={d.rssiDbm} /> : <span className="text-muted-foreground">–</span>}</TableCell>
-                    <TableCell className="hidden lg:table-cell">
+                    {knows.signal && <TableCell className="hidden md:table-cell">{d.online && d.rssiDbm !== undefined ? <SignalBars rssi={d.rssiDbm} /> : <span className="text-muted-foreground">–</span>}</TableCell>}
+                    {knows.time && <TableCell className="hidden lg:table-cell">
                       <span className="flex flex-wrap items-center gap-2">
                         <span className={d.online ? '' : 'text-muted-foreground'}>{d.online ? (d.connectedSec ? duration(d.connectedSec) : '–') : ago(d.lastSeen || d.firstSeen)}</span>
                         {d.randomMac && <RandomMac />}
                       </span>
-                    </TableCell>
+                    </TableCell>}
                     {canBlock && <TableCell><InternetControl devices={[d]} name={nameOf(d)} canBlock onCustom={() => setOpen(d.mac)} /></TableCell>}
                   </TableRow>
                 ))}

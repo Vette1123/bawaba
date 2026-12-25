@@ -13,17 +13,18 @@ import { Progress } from '@/components/ui/progress'
 import { toast } from 'sonner'
 import { call, post, refresh, useCall, useGet, useLive, type DnsFilter, type DnsPreset, type DnsResult, type LanSettings } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { AWAY } from '@/lib/pwa'
 import { blocks, FILTERS, suits } from '../../../server/dns-filters.ts'
 
 /** Speed is not a choice here because it always counts: the fastest service that does everything ticked is the one recommended. */
-export function DnsWants({ value, onChange }: { value: DnsFilter[]; onChange: (v: DnsFilter[]) => void }) {
+export function DnsWants({ value, onChange, own }: { value: DnsFilter[]; onChange: (v: DnsFilter[]) => void; own?: boolean }) {
   const { t, list } = useI18n()
   const { data } = useGet<{ presets: DnsPreset[] }>('/dns')
   const match = data?.presets.filter((p) => suits(p.id, value)) ?? []
   return (
     <FieldSet className="@container w-full gap-3">
       <FieldLegend className="mb-3 text-lg font-semibold">{t('dns.want')}</FieldLegend>
-      <FieldDescription>{t('dns.want.hint')}</FieldDescription>
+      <FieldDescription>{t(own ? 'dns.want.mac' : 'dns.want.hint')}</FieldDescription>
       <div className="grid gap-2 @xl:grid-cols-3">
         {FILTERS.map((f) => (
           <FieldLabel key={f} htmlFor={`want-${f}`} className="transition-colors duration-150 has-data-checked:border-brass has-data-checked:bg-brass/10">
@@ -42,12 +43,12 @@ export function DnsWants({ value, onChange }: { value: DnsFilter[]; onChange: (v
 type Row = Partial<DnsResult> & Pick<DnsResult, 'id' | 'name' | 'kind' | 'ips'>
 interface Tick { result: DnsResult; done: number; total: number }
 
-function Racer({ row: r, max, current, best, onUse, busy }: { row: Row; max: number; current: boolean; best: boolean; onUse: () => void; busy: boolean }) {
+function Racer({ row: r, max, current, best, onUse, busy, label }: { row: Row; max: number; current: boolean; best: boolean; onUse: () => void; busy: boolean; label: string }) {
   const { t, ms, list } = useI18n()
   const tested = r.lossPct !== undefined
   const dead = tested && (r.score === null || r.score === undefined)
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 py-3.5 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_6.5rem]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-2 py-3.5 md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_minmax(6.5rem,max-content)]">
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 break-words font-medium">{r.id === 'router' ? t('dns.router') : r.name}</span>
@@ -72,7 +73,7 @@ function Racer({ row: r, max, current, best, onUse, busy }: { row: Row; max: num
         {dead && <p className="text-sm text-bad">{t('dns.dead')}</p>}
       </div>
       <div className="col-start-2 row-start-1 flex justify-end md:col-start-auto md:row-start-auto">
-        {!current && !dead && <Button variant={best ? 'default' : 'secondary'} disabled={busy} onClick={onUse}>{t('dns.use')}</Button>}
+        {!current && !dead && <Button variant={best ? 'default' : 'secondary'} disabled={busy} onClick={onUse}>{label}</Button>}
       </div>
     </li>
   )
@@ -83,6 +84,9 @@ export function Dns({ state, snapshot }: ViewProps) {
   const { data } = useGet<{ presets: DnsPreset[]; last: { at: number; data: DnsResult[] } | null }>('/dns')
   const caps = snapshot?.capabilities ?? []
   const lan = useCall<LanSettings>('lan', caps.includes('lan'))
+  // A router whose DNS cannot be changed from here still leaves this Mac's own.
+  const own = !caps.includes('setLan') && !AWAY
+  const mac = useGet<{ service: string; servers: string[] } | null>('/mac-dns')
   const tick = useLive('dns') as Tick | undefined
   const [live, setLive] = useState<DnsResult[]>([])
   // Ticks show at once: waiting for the server would make a second quick tick drop the first.
@@ -93,10 +97,13 @@ export function Dns({ state, snapshot }: ViewProps) {
   useEffect(() => { if (test.isPending && tick?.result) setLive((l) => (l.some((x) => x.id === tick.result.id) ? l : [...l, tick.result])) }, [tick, test.isPending])
 
   const use = useAct(async (r: Row) => {
+    if (own) { await post('/mac-dns', { ips: r.id === 'router' ? [] : r.ips.slice(0, 2) }); return refresh('/mac-dns') }
     if (!caps.includes('setLan')) return
     await call('setLan', r.id === 'router' ? { dnsAuto: true } : { dnsAuto: false, dns: r.ips.slice(0, 2) })
     await refresh('call:lan')
-  }, (r) => { if (caps.includes('setLan')) return t('dns.applied', { name: r.id === 'router' ? t('dns.router') : r.name }); toast.info(t('dns.manual', { ips: r.ips.join(', ') }), { duration: 12_000 }); return undefined })
+  }, (r) => { const name = r.id === 'router' ? t('dns.router') : r.name; if (own) return t('dns.mac.applied', { name }); if (caps.includes('setLan')) return t('dns.applied', { name }); toast.info(t('dns.manual', { ips: r.ips.join(', ') }), { duration: 12_000 }); return undefined })
+
+  const follow = useAct(async () => { await post('/mac-dns', { ips: [] }); await refresh('/mac-dns') }, t('dns.mac.applied', { name: t('dns.router') }))
 
   const results = test.isPending ? live : data?.last?.data ?? []
   const known: Row[] = [
@@ -108,23 +115,29 @@ export function Dns({ state, snapshot }: ViewProps) {
   const fits = (r: Row) => suits(r.id, want)
   const best = test.isPending ? undefined : rows.find((r) => fits(r) && r.score != null && (r.lossPct ?? 0) < 20)
   const max = Math.max(1, ...rows.map((r) => r.score ?? 0))
-  const isCurrent = (r: Row) => !!lan.data && (lan.data.dnsAuto || !lan.data.dns.length ? r.id === 'router' : r.id !== 'router' && r.ips.includes(lan.data.dns[0]!))
+  const isCurrent = (r: Row) => own ? !!mac.data && (mac.data.servers.length ? r.id !== 'router' && r.ips.includes(mac.data.servers[0]!) : r.id === 'router') : !!lan.data && (lan.data.dnsAuto || !lan.data.dns.length ? r.id === 'router' : r.id !== 'router' && r.ips.includes(lan.data.dns[0]!))
 
   return (
     <Page title={t('dns.title')} intro={t('dns.intro')}>
       <div className="flex flex-col items-start gap-4">
-        <DnsWants value={want} onChange={(dnsFilters) => { setPicked(dnsFilters); saveSettings.mutate({ dnsFilters }, { onError: () => setPicked(null) }) }} />
+        <DnsWants own={own} value={want} onChange={(dnsFilters) => { setPicked(dnsFilters); saveSettings.mutate({ dnsFilters }, { onError: () => setPicked(null) }) }} />
         <Button size="lg" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending && <LoaderCircle className="animate-spin" />}{t('dns.test')}</Button>
       </div>
+      {!own && !AWAY && !!mac.data?.servers.length && (
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y py-3">
+          <span className="min-w-0 max-w-[62ch] flex-1">{t('dns.mac.own', { ips: mac.data.servers.join(', ') })}</span>
+          <Button variant="outline" disabled={follow.isPending} onClick={() => follow.mutate()}>{t('dns.mac.follow')}</Button>
+        </p>
+      )}
       <section>
         {test.isPending
           ? <div role="status" className="mb-3 flex flex-col gap-2"><p>{t('dns.testing', { done: live.length, total: tick?.total ?? known.length })}</p><Progress value={(live.length / (tick?.total ?? known.length)) * 100} /></div>
           : <p className="mb-2 text-muted-foreground">{data?.last ? t('dns.last', { time: ago(data.last.at) }) : data && t('dns.never')}</p>}
         <ul className="divide-y border-y">
-          {rows.filter(fits).map((r) => <Racer key={r.id} row={r} max={max} current={isCurrent(r)} best={r.id === best?.id} busy={use.isPending} onUse={() => use.mutate(r)} />)}
+          {rows.filter(fits).map((r) => <Racer key={r.id} row={r} max={max} current={isCurrent(r)} best={r.id === best?.id} busy={use.isPending} label={t(own ? 'dns.use.mac' : 'dns.use')} onUse={() => use.mutate(r)} />)}
         </ul>
         <ul className="divide-y border-b">
-          {rows.filter((r) => !fits(r)).map((r) => <Racer key={r.id} row={r} max={max} current={isCurrent(r)} best={false} busy={use.isPending} onUse={() => use.mutate(r)} />)}
+          {rows.filter((r) => !fits(r)).map((r) => <Racer key={r.id} row={r} max={max} current={isCurrent(r)} best={false} busy={use.isPending} label={t(own ? 'dns.use.mac' : 'dns.use')} onUse={() => use.mutate(r)} />)}
         </ul>
       </section>
       <div className="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-2">

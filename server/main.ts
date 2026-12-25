@@ -60,13 +60,21 @@ function serveFile(res: ServerResponse, urlPath: string) {
     'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src http://localhost:${PORT + 1}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
     'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
   })
-  createReadStream(file).pipe(res)
+  createReadStream(file).on('error', () => res.destroy()).pipe(res)
 }
 
 const STATUS: Record<string, number> = { invalid: 400, bad_credentials: 401, expired: 401, locked: 423, app_locked: 423, unsupported: 404, unreachable: 502 }
 
 /** `lan` is the port phones use. There, and behind the owner's VPN name, a request needs a paired phone's cookie. */
-export const answer = (lan: boolean) => async (req: IncomingMessage, res: ServerResponse) => {
+export const answer = (lan: boolean) => (req: IncomingMessage, res: ServerResponse) => respond(lan, req, res).catch((e: NodeJS.ErrnoException) => {
+  // Nothing a request says may end the app: `//` and `/%` are not addresses, and an update replaces the files while they are read.
+  const theirs = e instanceof URIError || e.code === 'ERR_INVALID_URL'
+  if (!theirs) console.error(e)
+  if (res.headersSent) res.destroy()
+  else send(res, theirs ? 400 : 500, { error: { code: theirs ? 'invalid' : 'internal', message: 'Bawaba could not answer this request.' } })
+})
+
+async function respond(lan: boolean, req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://localhost')
   const vpn = !lan && !!tailName && req.headers.host === tailName
   const away = lan || vpn

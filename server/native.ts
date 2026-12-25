@@ -17,7 +17,8 @@ export function startNative(port: number, appOrigin: string) {
   http.createServer((req, res) => {
     const deny = (code: number, msg: string) => res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8' }).end(msg)
     if (![`localhost:${port}`, `127.0.0.1:${port}`].includes(req.headers.host ?? '')) return deny(403, 'Forbidden')
-    const url = new URL(req.url ?? '/', `http://localhost:${port}`)
+    const url = URL.parse(req.url ?? '/', `http://localhost:${port}`)
+    if (!url) return deny(400, 'Bad address')
     const driver = session.driver
     const native = driver?.native?.()
     if (appLock.locked) return deny(423, 'Bawaba is locked.')

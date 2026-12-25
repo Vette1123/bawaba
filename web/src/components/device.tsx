@@ -2,6 +2,7 @@ import { Camera, ChevronDown, Gamepad2, Laptop, MonitorSmartphone, Printer, Smar
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { cn } from 'cn'
 import { Facts, SignalBars, useAct } from './bits.tsx'
+import { HoursFields, toMin, useDay, type Hours } from '@/components/hours'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -39,7 +40,7 @@ export function DeviceName({ device: d, onOpen }: { device: DeviceView; onOpen?:
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm wrap-anywhere text-muted-foreground *:min-w-0">
           <span className="ltr">{d.ip || d.mac}</span>
-          <span>{t(`dev.band.${d.band}`)}</span>
+          {d.band !== 'unknown' && <span>{t(`dev.band.${d.band}`)}</span>}
           {!!d.limitDownMbps && <span>{t('dev.limited', { n: d.limitDownMbps })}</span>}
         </span>
       </span>
@@ -152,16 +153,13 @@ function DailyTime({ device: d }: { device: DeviceView }) {
   )
 }
 
-const toMin = (v: string) => { const [h, m] = v.split(':').map(Number); return (h ?? 0) * 60 + (m ?? 0) }
 
 function Schedules({ mac }: { mac: string }) {
-  const { t, clock, date } = useI18n()
+  const { t, clock } = useI18n()
+  const day = useDay()
   const { data } = useGet<Schedule[]>('/schedules')
-  const [days, setDays] = useState(['0', '1', '2', '3', '4', '5', '6'])
-  const [from, setFrom] = useState('22:00')
-  const [to, setTo] = useState('07:00')
+  const [h, setH] = useState<Hours>({ from: '22:00', to: '07:00', days: '0123456' })
   const act = useAct(async ([path, body]: [string, unknown]) => { await post(path, body); await refresh('/schedules') })
-  const day = (d: number, weekday: 'short' | 'long' = 'short') => date(new Date(2026, 1, 1 + d).getTime(), { weekday }).replace(/^ال/, weekday === 'short' ? '' : '$&') // 1 Feb 2026 is a Sunday; without "ال" seven Arabic days fit one row
   return (
     <section>
       <h3>{t('dev.schedule')}</h3>
@@ -175,15 +173,10 @@ function Schedules({ mac }: { mac: string }) {
           </li>
         ))}
       </ul>
-      <form className="mt-3 flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); act.mutate(['/schedule', { mac, days: days.join(''), start: toMin(from), stop: toMin(to) }]) }}>
-        <ToggleGroup type="multiple" variant="outline" size="sm" className="w-full flex-wrap gap-1.5 *:flex-1 *:px-1.5" value={days} onValueChange={(v) => v.length && setDays(v.sort())}>
-          {[6, 0, 1, 2, 3, 4, 5].map((d) => <ToggleGroupItem key={d} value={String(d)} aria-label={day(d, 'long')}>{day(d)}</ToggleGroupItem>)}
-        </ToggleGroup>
-        <div className="flex flex-wrap items-end gap-3">
-          <Field className="w-auto min-w-34 flex-1 sm:flex-none"><FieldLabel htmlFor="sf">{t('dev.schedule.from')}</FieldLabel><Input id="sf" type="time" required value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-          <Field className="w-auto min-w-34 flex-1 sm:flex-none"><FieldLabel htmlFor="st">{t('dev.schedule.to')}</FieldLabel><Input id="st" type="time" required value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-          <Button type="submit" variant="secondary" disabled={act.isPending || from === to}>{t('add')}</Button>
-        </div>
+      <form className="mt-3 flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); act.mutate(['/schedule', { mac, days: h.days, start: toMin(h.from), stop: toMin(h.to) }]) }}>
+        <HoursFields id="sch" value={h} onChange={setH}>
+          <Button type="submit" variant="secondary" disabled={act.isPending || h.from === h.to}>{t('add')}</Button>
+        </HoursFields>
       </form>
     </section>
   )
@@ -291,7 +284,7 @@ function Detail({ device: d, snapshot }: { device: DeviceView; snapshot: Snapsho
         <Facts className="border-y" rows={[
           ['IP', <span className="ltr">{d.ip}</span>],
           ['MAC', <span className="ltr">{d.mac}</span>],
-          [t('dev.col.link'), t(`dev.band.${d.band}`)],
+          [t('dev.col.link'), d.band !== 'unknown' && t(`dev.band.${d.band}`)],
           [t('dev.col.signal'), d.rssiDbm !== undefined && d.online ? <SignalBars rssi={d.rssiDbm} /> : null],
           [t('dev.rate'), d.linkMbps ? mbps(d.linkMbps * 1e6) : null],
           [t('dev.col.time'), d.online && d.connectedSec ? duration(d.connectedSec) : null],

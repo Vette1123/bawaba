@@ -52,6 +52,7 @@ test('over real HTTPS: strangers get nothing, a paired phone gets in, an unpaire
     const q = https.request({ host: '127.0.0.1', port, servername: name, ca, method, path, headers: { host: `${name}:${port}`, 'x-bawaba': '1', ...headers } }, (r) => { let b = ''; r.on('data', (c) => (b += c)); r.on('end', () => ok({ status: r.statusCode!, headers: r.headers, body: b })) })
     q.on('error', no); q.end(body ? JSON.stringify(body) : undefined)
   })
+  for (const odd of ['//', '/%']) assert.equal((await ask('GET', odd)).status, 400, 'a malformed address is refused and the app goes on')
   assert.equal((await ask('GET', '/api/state')).status, 401)
   assert.equal((await ask('GET', '/api/state', { cookie: `bawaba=${'0'.repeat(64)}` })).status, 401)
   assert.equal((await ask('GET', '/api/state', { host: 'localhost:46550' })).status, 403, 'a phone cannot pose as the Mac')

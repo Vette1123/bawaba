@@ -128,3 +128,11 @@ test('a reboot needs the restart switch and quiet hours', () => {
   assert.equal(mayApply(reboot, auto, hour(12)), false)
   assert.equal(mayApply(reboot, { ...auto, restart: false }, hour(3)), false)
 })
+
+test('a router firewall that is off is suggested, never switched on by itself', () => {
+  const toggle = (value: string, options = ['off', 'low', 'high']) => ctx({ toggles: [{ id: 'firewall', value, options }] })
+  const f = find(toggle('off'), 'firewall_off')!
+  assert.deepEqual(f.action!.args, { id: 'firewall', value: 'low' })
+  assert.equal(mayApply(f, { on: true, dns: true, wifi: true, security: true, restart: true, quietStart: 3, quietEnd: 6 }, new Date(2026, 0, 1, 4)), false)
+  for (const c of [toggle('low'), toggle('off', ['off', 'Strong'])]) assert.equal(find(c, 'firewall_off'), undefined)
+})

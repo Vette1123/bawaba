@@ -288,6 +288,8 @@ export async function leave<T>(go: (left: { mac: string; name: string }[], why: 
     leaving = false
   }
 }
+session.beforeLeaving = (go) => leave(go)
+
 /** Things with an end time. */
 export const timed = (r: Reason) => r === 'pause' || r === 'kick'
 

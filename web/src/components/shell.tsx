@@ -1,4 +1,4 @@
-import { Activity, BookOpen, House, Menu, Router as RouterIcon, ScrollText, Settings2, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
+import { Activity, BookOpen, House, Menu, Router as RouterIcon, ScrollText, Settings2, Signal, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { contact } from '@/components/bits'
@@ -9,6 +9,7 @@ import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
 import { href, type Page } from '@/lib/route'
 import { Mark } from './mark.tsx'
+import { RouterSwitcher } from './routers.tsx'
 
 export interface ViewProps { state: AppState; snapshot: Snapshot | null }
 
@@ -20,7 +21,7 @@ const BARE = new URLSearchParams(location.search).has('bare')
 const SHORT: Partial<Record<Key, Key>> = { 'home.router_busy': 'home.router_busy.short', 'home.router_error': 'home.router_error.short' }
 const TABS: [Page, LucideIcon][] = [['home', House], ['devices', RouterIcon], ['assistant', Sparkles], ['wifi', Wifi]]
 const NAV: [Page, LucideIcon][][] = [
-  [['home', House], ['assistant', Sparkles], ['devices', RouterIcon], ['dns', Waypoints], ['wifi', Wifi], ['usage', Activity], ['tools', Wrench]],
+  [['home', House], ['assistant', Sparkles], ['devices', RouterIcon], ['dns', Waypoints], ['wifi', Wifi], ['sim', Signal], ['usage', Activity], ['tools', Wrench]],
   [['router', SlidersHorizontal], ['log', ScrollText], ['guide', BookOpen], ['settings', Settings2]],
 ]
 
@@ -39,7 +40,7 @@ function Nav({ route, snapshot, onGo }: { route: Page; snapshot: Snapshot | null
     <nav className="flex flex-1 flex-col gap-5 overflow-y-auto px-3 py-4">
       {NAV.map((group, i) => (
         <ul key={i} className={cn('flex flex-col gap-0.5', i === 1 && 'border-t border-door-line pt-5')}>
-          {group.map(([page, Icon]) => (
+          {group.filter(([page]) => page !== 'sim' || snapshot?.line?.kind === 'cellular' || snapshot?.capabilities.includes('mobile')).map(([page, Icon]) => (
             <li key={page}>
               <a
                 href={href(page)} onClick={onGo} aria-current={route === page ? 'page' : undefined}
@@ -57,7 +58,7 @@ function Nav({ route, snapshot, onGo }: { route: Page; snapshot: Snapshot | null
   )
 }
 
-function Tabs({ route, snapshot }: { route: Page; snapshot: Snapshot | null }) {
+function Tabs({ state, route, snapshot }: ViewProps & { route: Page }) {
   const { t } = useI18n()
   const counts = useCounts(snapshot)
   const [open, setOpen] = useState(false)
@@ -78,7 +79,7 @@ function Tabs({ route, snapshot }: { route: Page; snapshot: Snapshot | null }) {
         <SheetContent side="bottom" className="gap-0 rounded-t-xl border-door-line bg-door p-0 pb-[env(safe-area-inset-bottom)] text-door-foreground [--ring:var(--door-brass)] data-[side=bottom]:max-h-[88dvh]" aria-describedby={undefined}>
           <SheetTitle className="px-6 pt-5 text-door-foreground">{t('nav.more')}</SheetTitle>
           <Nav route={route} snapshot={snapshot} onGo={() => setOpen(false)} />
-          <RouterLine snapshot={snapshot} />
+          <RouterLine state={state} snapshot={snapshot} />
         </SheetContent>
       </Sheet>
     </nav>
@@ -95,20 +96,22 @@ const Brand = () => {
   )
 }
 
-function RouterLine({ snapshot }: { snapshot: Snapshot | null }) {
+function RouterLine({ state, snapshot }: { state: AppState; snapshot: Snapshot | null }) {
   const { t, ago } = useI18n()
   const [, tick] = useState(0)
   useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 15_000); return () => clearInterval(id) }, [])
   if (!snapshot) return null
   return (
-    <div className="border-t border-door-line px-6 py-4 text-sm">
-      <p dir="auto" className="truncate font-medium rtl:text-right" title={snapshot.router.name ?? snapshot.router.model}>{snapshot.router.name ?? snapshot.router.model}</p>
-      <p className={cn(snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(contact(snapshot.error)) : t('app.updated', { time: ago(snapshot.at) })}</p>
+    <div className="border-t border-door-line px-6 py-3 text-sm">
+      <RouterSwitcher state={state}>
+        <span dir="auto" className="block truncate font-medium rtl:text-right" title={snapshot.router.name ?? snapshot.router.model}>{snapshot.router.name ?? snapshot.router.model}</span>
+        <span className={cn('block', snapshot.error ? 'text-door-brass' : 'text-door-muted')}>{snapshot.error ? t(contact(snapshot.error)) : t('app.updated', { time: ago(snapshot.at) })}</span>
+      </RouterSwitcher>
     </div>
   )
 }
 
-export function Shell({ snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
+export function Shell({ state, snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
   const { t, ago } = useI18n()
   const online = useLive('online')
   return (
@@ -117,7 +120,7 @@ export function Shell({ snapshot, route, children }: ViewProps & { route: Page; 
         <div className="px-6 pt-6 pb-4"><Brand /></div>
         <div className="mx-6 h-1 border-y border-door-brass/45" />
         <Nav route={route} snapshot={snapshot} />
-        <RouterLine snapshot={snapshot} />
+        <RouterLine state={state} snapshot={snapshot} />
       </aside>
       <header className="sticky top-0 z-20 flex min-h-[calc(3.25rem+env(safe-area-inset-top))] items-center justify-between gap-4 bg-door px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] text-door-foreground [--ring:var(--door-brass)] lg:hidden">
         <Brand />
@@ -130,9 +133,14 @@ export function Shell({ snapshot, route, children }: ViewProps & { route: Page; 
           </p>
         )}
         {online === false && <p role="alert" className="bg-destructive/12 px-4 py-2 text-center text-sm">{t(AWAY ? 'app.unreachable' : 'app.offline')}</p>}
+        {snapshot?.router.family === 'any' && !['router', 'settings', 'guide', 'log'].includes(route) && (
+          <p className="flex flex-wrap items-center justify-center gap-x-3 border-b bg-secondary px-4 py-2 text-center text-sm">
+            {t('app.watching')} <a className="-my-2 inline-flex min-h-11 items-center font-medium underline" href={href('connect')}>{t('rt.watch.sign')}</a>
+          </p>
+        )}
         <main className="mx-auto max-w-6xl px-[max(1rem,env(safe-area-inset-left))] pt-6 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] sm:px-8 lg:pt-10 lg:pb-20">{children}</main>
       </div>
-      <Tabs route={route} snapshot={snapshot} />
+      <Tabs state={state} route={route} snapshot={snapshot} />
     </div>
   )
 }

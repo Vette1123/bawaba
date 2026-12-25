@@ -51,7 +51,28 @@ export interface LineStats {
   rxPowerDbm?: number
   txPowerDbm?: number
   temperatureC?: number
+  /** 4G and 5G home routers. `mode` holds the network in use: '3G', '4G', '4G+', '5G'. */
+  operator?: string
+  band?: string // 'B3', 'B1+B3', 'n78'
+  rsrpDbm?: number
+  rsrqDb?: number
+  sinrDb?: number
+  bars?: number // 0 to 5
 }
+
+/** The SIM side of a 4G or 5G home router. */
+export interface MobileInfo {
+  sim?: 'ok' | 'missing' | 'pin' | 'puk'
+  roaming?: boolean
+  /** Counted by the router since its monthly reset, which can differ from the provider's own count. */
+  monthRxBytes?: number
+  monthTxBytes?: number
+  /** Which networks the router may use. `networkOptions` lists what it accepts, e.g. ['auto', '4G', '3G']. */
+  network?: string
+  networkOptions?: string[]
+}
+
+export interface Sms { id: string; from: string; text: string; at: number; unread: boolean }
 
 export interface WanStatus {
   connected: boolean
@@ -116,6 +137,16 @@ export interface Toggle {
   options: string[] // ['0','1'] renders as a switch
 }
 
+/** A home address the router always gives to the same device. */
+
+/** Hours when the router switches something off by itself. Minutes from midnight on the router's own clock; `days` holds digits, 0 is Sunday. */
+export interface OffHours { enabled: boolean; start: number; stop: number; days: string }
+
+/** Every port that nothing else claims goes to this one device. */
+export interface Dmz { enabled: boolean; ip: string }
+
+export interface Ddns { enabled: boolean; provider: string; host: string; username: string; /** The services this router can sign in to. */ providers?: string[] }
+
 export interface Driver {
   readonly family: string
   login(c: Credentials): Promise<void>
@@ -141,6 +172,17 @@ export interface Driver {
   toggles?(): Promise<Toggle[]>
   setToggle?(id: string, value: string): Promise<void>
   changePassword?(oldPw: string, newPw: string): Promise<void>
+  mobile?(): Promise<MobileInfo>
+  setNetwork?(network: string): Promise<void>
+  /** Newest first. Providers send usage warnings and offers here. */
+  messages?(): Promise<Sms[]>
+  /** When Wi-Fi switches itself off, for example at night. */
+  wifiHours?(): Promise<OffHours>
+  setWifiHours?(h: OffHours): Promise<void>
+  dmz?(): Promise<Dmz>
+  setDmz?(d: Dmz): Promise<void>
+  ddns?(): Promise<Ddns>
+  setDdns?(d: Ddns & { password?: string }): Promise<void>
   reboot?(): Promise<void>
   /** Cookie header and landing path for the embedded original router page. */
   native?(): { cookie: string; path: string }
@@ -150,11 +192,12 @@ export interface Driver {
 export const OPTIONAL = [
   'line', 'wan', 'reconnect', 'wifi', 'setWifi', 'lan', 'setLan', 'setBlocked', 'setLockdown', 'setLimit',
   'blockedSites', 'setSiteBlocked', 'forwards', 'addForward', 'removeForward', 'toggles', 'setToggle',
-  'changePassword', 'reboot', 'native',
+  'changePassword', 'reboot', 'native', 'mobile', 'setNetwork', 'messages',
+  'wifiHours', 'setWifiHours', 'dmz', 'setDmz', 'ddns', 'setDdns',
 ] as const
 
 export type ErrorCode =
-  | 'unreachable' | 'bad_credentials' | 'locked' | 'session_busy' | 'expired' | 'cert_changed'
+  | 'unreachable' | 'bad_credentials' | 'locked' | 'session_busy' | 'expired' | 'cert_changed' | 'elsewhere'
   | 'rejected' | 'unsupported' | 'invalid' | 'limit_reached' | 'bad_code'
 
 export class RouterError extends Error {

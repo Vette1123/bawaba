@@ -382,3 +382,89 @@ test('UPnP is a switch, and firmware without the page shows none', async (t) => 
   r.router.forbidden = ['upnp.asp']
   assert.deepEqual(await r.driver.toggles(), [])
 })
+
+async function extras(t: TestContext) {
+  const r = await fake(t)
+  r.router.extras = true
+  await r.driver.login(creds)
+  return r
+}
+const rule = { name: 'camera', enabled: true, protocol: 'TCP' as const, externalStart: 8000, externalEnd: 8002, internalIp: '192.168.1.3', internalPort: 80 }
+
+test('a port rule goes on the internet connection, is read back, and removed', async (t) => {
+  const r = await extras(t)
+  assert.deepEqual(await r.driver.forwards(), [])
+  await r.driver.addForward(rule)
+  const [got] = await r.driver.forwards()
+  assert.match(got!.id, /WANDevice\.2\..*WANPPPConnection\.1\.PortMapping/)
+  assert.deepEqual({ ...got, id: '' }, { ...rule, id: '' })
+  assert.equal(r.router.forwards[0]!.inner, '80:82')
+  await assert.rejects(r.driver.addForward(rule), { code: 'invalid' })
+  await r.driver.removeForward(got!.id)
+  assert.deepEqual([r.router.forwards, r.router.writes.length], [[], 2])
+})
+
+test('with no single internet connection nothing is written', async (t) => {
+  const r = await extras(t)
+  r.router.wans.push({ ...r.router.wans[0]!, path: 'InternetGatewayDevice.WANDevice.3.x' })
+  await assert.rejects(r.driver.addForward(rule), { code: 'unsupported' })
+  r.router.wans = []
+  await assert.rejects(r.driver.setDmz({ enabled: true, ip: '192.168.1.3' }), { code: 'unsupported' })
+  assert.equal(r.router.writes.length, 0)
+})
+
+test('DMZ and dynamic DNS are saved, and the password never comes back', async (t) => {
+  const r = await extras(t)
+  await assert.rejects(r.driver.setDmz({ enabled: true, ip: '192.168.9.3' }), { code: 'invalid' })
+  await r.driver.setDmz({ enabled: true, ip: '192.168.1.3' })
+  await r.driver.setDmz({ enabled: false, ip: '' })
+  assert.deepEqual(await r.driver.dmz(), { enabled: false, ip: '192.168.1.3' })
+  const d = { enabled: true, provider: 'no-ip', host: 'home.example.net', username: 'someone' }
+  await r.driver.setDdns({ ...d, password: 'secret' })
+  await r.driver.setDdns({ ...d, enabled: false })
+  assert.deepEqual(await r.driver.ddns(), { ...d, enabled: false, providers: ['dyndns', 'dyndns-static', 'easydns', 'no-ip'] })
+  assert.equal(r.router.ddns!.password, 'secret')
+})
+
+test('Wi-Fi off hours are saved once, and a router with several is left alone', async (t) => {
+  const r = await extras(t)
+  const h = { enabled: true, start: 60, stop: 390, days: '06' }
+  await r.driver.setWifiHours(h)
+  assert.deepEqual(await r.driver.wifiHours(), h)
+  assert.deepEqual(r.router.hours.slots[0], ['1:0', '6:30', '6,7'])
+  r.router.hours.slots[1] = ['2:0', '3:0', '1']
+  const writes = r.router.writes.length
+  await assert.rejects(r.driver.setWifiHours(h), { code: 'unsupported' })
+  assert.equal(r.router.writes.length, writes)
+})
+
+test('every new switch changes alone and reads back', async (t) => {
+  const r = await extras(t)
+  const list = await r.driver.toggles()
+  assert.equal(list.length, 17)
+  assert.equal(r.router.writes.length, 0)
+  for (const { id, value } of list) {
+    const next = id === 'firewall' ? 'high' : value === '1' ? '0' : '1'
+    const before = await r.driver.toggles()
+    await r.driver.setToggle(id, next)
+    assert.deepEqual(await r.driver.toggles(), before.map((x) => (x.id === id ? { ...x, value: next, options: x.options } : x)))
+  }
+})
+
+test('a refused or forgotten write is reported, and a lost reply is settled by reading', async (t) => {
+  const r = await extras(t)
+  r.router.refuseWrite = 1
+  await assert.rejects(r.driver.addForward(rule), { code: 'rejected' })
+  r.router.forgetful = true
+  await assert.rejects(r.driver.setToggle('firewall', 'off'), { code: 'rejected' })
+  r.router.forgetful = false
+  r.router.dropReplyTo = r.router.writes.length + 1
+  await r.driver.addForward(rule)
+  assert.deepEqual([r.router.forwards.length, r.router.writes.length], [1, 3])
+})
+
+test('the eight-second poll asks for nothing new', async (t) => {
+  const r = await extras(t)
+  await r.driver.devices(); await r.driver.wan!()
+  assert.ok(r.router.reads.every((p) => !/getwanlist|portmapping|dmz|ddns|Schedule|ledcfg|firewall|alg|Dos/.test(p)))
+})

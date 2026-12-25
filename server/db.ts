@@ -25,6 +25,8 @@ db.exec(`
 `)
 
 if (!db.prepare("SELECT 1 FROM pragma_table_info('devices') WHERE name = 'grp'").get()) db.exec('ALTER TABLE devices ADD COLUMN grp TEXT')
+// The router's hardware address tells two homes with the same model at the same address apart.
+if (!db.prepare("SELECT 1 FROM pragma_table_info('routers') WHERE name = 'mac'").get()) db.exec("ALTER TABLE routers ADD COLUMN mac TEXT; UPDATE routers SET mac = substr(pin, 5) WHERE pin LIKE 'mac:%'")
 
 const KEEP_MS = 60 * 86_400_000
 export function prune(now = Date.now()) {

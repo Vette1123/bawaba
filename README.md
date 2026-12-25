@@ -1,10 +1,10 @@
-# Bawaba (بوابة): a control panel for WE home routers
+# Bawaba (بوابة): a control panel for home routers in Egypt
 
 [Live demo](https://bawaba.mohamedgado.com/) · [اقرأها بالعربي](README.ar.md) · [Supported routers](#supported-routers) · [Install](#install)
 
 [![Bawaba film: the last 24 hours of a line, a DNS race, blocking devices, the assistant, Claude and the phone app](docs/film.webp)](https://bawaba.mohamedgado.com/film.mp4)
 
-Bawaba runs on your Mac and takes over the router that WE (Telecom Egypt) gave you. You see who is online, block or slow down a device, find the DNS that answers fastest from your home, and fix slow Wi-Fi. It works in English and Arabic, installs on your phone, and lets Claude look at the network with you.
+Bawaba runs on your Mac and manages your home router, whether the line is WE, Vodafone, Orange or e&, on a phone line, fiber or a SIM card. You see who is online, block or slow down a device, find the DNS that answers fastest from your home, and fix slow Wi-Fi. It works in English and Arabic, installs on your phone, and lets Claude look at the network with you.
 
 The demo and the film use made-up devices. Click anything in the demo, it isn't connected to a router.
 
@@ -32,29 +32,47 @@ The demo and the film use made-up devices. Click anything in the demo, it isn't 
 - Applies a fix, measures again, and undoes the change if things got worse.
 - Can do this every day on its own. This is off until you turn it on.
 
+### Any router
+
+- Save each router with its own name and password: home, work, your parents' place. Bawaba signs in to whichever one your Mac is on, and never sends a password to a different router.
+- See a saved login again with Touch ID, copy it, and open the router's own admin page.
+- No password, or a model Bawaba can't sign in to? It still lists the devices, watches the line, runs the DNS and speed tests, and can change the DNS of your Mac alone.
+
+### Routers with a SIM card
+
+- See how strong and how clear the signal is, in words and in numbers.
+- Carry the router around the house and Bawaba keeps the score of each spot, so you know where to leave it.
+- Read the messages the company sent to the SIM, see this month's data, and pick 4G or 3G.
+
 ### Everything else
 
 - 24 hours of line quality, 60 days of usage and events, and outages with their times.
-- Wi-Fi names, passwords and channels, port forwards, router restart, and the router's original page inside the app.
-- Touch ID lock, light and dark themes, a floating mini window, and a guide.
+- Wi-Fi names, passwords, channels and hours when it turns off, port forwards, DMZ, dynamic DNS, firewall and attack protection, router restart, and the router's original page inside the app.
+- Touch ID lock, opening by itself when you sign in to the Mac, light and dark themes, a floating mini window, and a guide.
 
 ![The devices page](docs/devices.webp)
 
 ## Supported routers
 
-| Router | See status | Block, pause, schedule | Speed limit | Wi-Fi | DNS and DHCP | Port forwards |
+| Router | Block, pause, schedule | Speed limit | Wi-Fi | DNS and DHCP | Port forwards | Also |
 |---|---|---|---|---|---|---|
-| Huawei DN8245V-56, DN8245V-70, HG8245H, HG8245Q2, HG8245H5, EG8145V5 | Yes | Yes | Yes | Yes | Yes | |
-| ZTE H188A, H168N V3.5 and V3.1, H288A, F680 | Yes | Yes | | Yes | Yes | Yes |
-| Huawei HG630 V2, DG8045, HG633 | Yes | Yes (1) | | Yes | | |
-| Fiberhome HG6145D2 | Yes | | | Yes | | |
-| TP-Link Archer VR400 | Yes | | | | | |
+| Huawei DN8245V-56, DN8245V-70, HG8245H, HG8245Q2, HG8245H5, EG8145V5 | Yes | Yes | Yes | Yes | Yes | Firewall, DMZ, dynamic DNS, Wi-Fi hours, lights |
+| ZTE H188A, H168N V3.5 and V3.1, H288A, F680 | Yes | | Yes | Yes | Yes | |
+| Huawei HG630 V2, DG8045, HG633 | Yes (1) | | Yes | | | New public address |
+| Huawei 4G and 5G: B310 to B320, B525 to B628, B818, H112, H122, H138, H155, E5573, E5577, E5783 | Yes | | Yes | Yes | Yes | Signal, SIM messages, 4G or 3G |
+| ZTE 4G and 5G: MF283, MF286, MF293N, MF296R, MF253, MF920U, MF927U, MC801A, MC888, MC889 | | | Yes | Yes | Yes | Signal, SIM messages, 4G or 3G |
+| TP-Link DSL: Archer VR400 to VR2800, TD-W9960, Archer C5 v4 | | | Yes | Yes | Yes | |
+| TP-Link Archer C6, C7, AX10, AX20 | Yes | | Yes | Yes | | |
+| Tenda AC5 to AC10, AC15, F3, F6, N301 | Yes | | Yes | Yes | Yes | |
+| Fiberhome HG6145D2 | | | Yes | | | |
+| D-Link DIR-842 | Yes | | Yes | | | |
+| Any other router, such as Huawei HG531 and HG532 or newer TP-Link models | | | | This Mac only | | Devices, line quality, DNS and speed tests |
 
-All of them can restart the router and open its original page. The app hides what your router can't do.
+The app shows status for all of them, restarts all but the last row, and hides what your router can't do.
 
 (1) These routers block by time of day, so a blocked device gets one minute online at 04:00.
 
-This is a first release. Signing in and reading everything is confirmed on a real DN8245V-56. Changes, and every other model, have only passed tests against sample pages, and Fiberhome is the least certain. If yours works, or doesn't, please [open an issue](https://github.com/Vette1123/bawaba/issues) with the model name.
+Signing in and reading everything is confirmed on a real DN8245V-56. Changes, and every other model, have only passed tests against stand-in routers built from published pages and open-source clients. The least certain are Fiberhome, Tenda, D-Link, and changes on the TP-Link DSL models. If yours works, or doesn't, please [open an issue](https://github.com/Vette1123/bawaba/issues) with the model name.
 
 ## Install
 
@@ -69,7 +87,7 @@ pnpm build
 pnpm start
 ```
 
-Open http://localhost:4455 and sign in with the user name and password printed on the router. The password is saved in the macOS Keychain, and from then on Bawaba signs in by itself to whichever saved router your Mac is on.
+Open http://localhost:4455 and sign in with the user name and password printed on the router. No password at hand? Choose "Go on without the password". The password is saved in the macOS Keychain, and from then on Bawaba signs in by itself to whichever saved router your Mac is on.
 
 These routers lock you out after a few wrong passwords, so Bawaba never retries one that was refused. They also let in one person at a time: sign out of the router's own page first.
 
@@ -112,6 +130,7 @@ node server/cli.ts report
 - Everything stays on your Mac, in a local database and the Keychain. There is no account, server or tracking.
 - It goes online for line checks (pings, DNS lookups, and the speed test, up to 75 MB) and for phone alerts, which travel encrypted through Apple's or Google's push service.
 - The app answers only to your Mac and to phones you paired.
+- To name your provider in its advice, it asks a public directory ([Team Cymru](https://www.team-cymru.com/ip-asn-mapping)) which company owns the first three parts of your public address. The last part, which points at your home, is never sent.
 - It remembers the router's certificate and stops if a different one shows up.
 - It never cuts off the Mac it runs on.
 - Signing in, checkups and live readings only read. Bawaba writes to the router when you press something, or if you let the assistant fix things by itself. A test signs in to a stand-in router, leaves the app running, and fails on a single write.
@@ -126,12 +145,12 @@ pnpm test
 pnpm typecheck
 ```
 
-Add `?demo` to the address for made-up data, or `?demo=worst` for the ugliest data a home could have. Each router family is one file in `server/drivers`, and the app shows whatever methods that file has. The film is a [Remotion](https://www.remotion.dev) project in `video/`.
+Add `?demo` to the address for made-up data, `?demo=sim` for a 4G router, `?demo=watch` for a router without its password, or `?demo=worst` for the ugliest data a home could have. Each router family is one file in `server/drivers`, and the app shows whatever methods that file has. The film is a [Remotion](https://www.remotion.dev) project in `video/`.
 
 ## Credits
 
 Some request formats for the Huawei HG family come from [we-ip-changer](https://github.com/wewe00220033/we-ip-changer) (MIT). The interface uses [shadcn/ui](https://ui.shadcn.com) (MIT) and the [Alexandria](https://github.com/Gue3bara/Alexandria) typeface (OFL).
 
-Bawaba is an independent project. It is not made or endorsed by WE, Telecom Egypt, Huawei, ZTE, Fiberhome or TP-Link.
+Bawaba is an independent project. It is not made or endorsed by WE, Vodafone, Orange, e&, Huawei, ZTE, Fiberhome, TP-Link, Tenda or D-Link.
 
 [MIT](LICENSE) © 2026 [Mohamed Gado](https://www.mohamedgado.com)

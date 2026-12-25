@@ -46,7 +46,7 @@ export function useCheckup() {
   }
 }
 
-export function Assistant({ state }: ViewProps) {
+export function Assistant({ state, snapshot }: ViewProps) {
   const { t, ago, clock } = useI18n()
   const text = useFindingText()
   const { data, isPending } = useGet<AssistantState>('/assistant')
@@ -57,6 +57,7 @@ export function Assistant({ state }: ViewProps) {
   const report = data?.report
   const todo = report?.findings.filter((f) => f.level !== 'good') ?? []
   const good = report?.findings.filter((f) => f.level === 'good') ?? []
+  const can = !snapshot || snapshot.capabilities.some((c) => ['setLan', 'setWifi', 'setToggle', 'reboot'].includes(c))
 
   return (
     <Page
@@ -91,7 +92,7 @@ export function Assistant({ state }: ViewProps) {
           </Section>
         </div>
 
-        <Section
+        {can && <Section
           title={t('as.auto')} hint={t('as.auto.hint')} className="self-start lg:sticky lg:top-10"
           actions={<><span className="text-sm text-muted-foreground">{t(auto.on ? 'on' : 'off')}</span><Switch aria-label={t('as.auto')} checked={auto.on} onCheckedChange={(on) => save.mutate({ on })} /></>}
         >
@@ -107,7 +108,7 @@ export function Assistant({ state }: ViewProps) {
               <QuietHours value={auto} disabled={!auto.on} onChange={(v) => save.mutate(v)} />
             </fieldset>
           </div>
-        </Section>
+        </Section>}
       </div>
     </Page>
   )

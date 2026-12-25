@@ -1,4 +1,5 @@
 import { isIPv4 } from 'node:net'
+import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 import { logEvent } from './db.ts'
 import { normMac, OPTIONAL, RouterError, type Driver } from './drivers/types.ts'
 import { session, wake } from './session.ts'
@@ -68,11 +69,35 @@ const calls: { [K in (typeof OPTIONAL)[number]]?: (d: Driver, a: Args) => Promis
   toggles: (d) => d.toggles!(),
   setToggle: (d, a) => d.setToggle!(text(a.id, 'Setting', 60), str(a.value, 'Value', 60)),
   changePassword: (d, a) => d.changePassword!(str(a.oldPassword, 'Current password'), plain(text(a.newPassword, 'New password', 64), 'New password')),
+  line: (d) => d.line!(),
+  wifiHours: (d) => d.wifiHours!(),
+  setWifiHours: (d, a) => {
+    const days = str(a.days, 'Days', 7), start = int(a.start, 'Start', 0, 1439), stop = int(a.stop, 'End', 0, 1439)
+    if (!/^[0-6]{1,7}$/.test(days)) bad('Pick at least one day.')
+    if (start === stop) bad('Pick a start and a different end.')
+    return d.setWifiHours!({ enabled: bool(a.enabled, 'Enabled'), start, stop, days })
+  },
+  dmz: (d) => d.dmz!(),
+  setDmz: (d, a) => { const enabled = bool(a.enabled, 'Enabled'); return d.setDmz!({ enabled, ip: enabled || a.ip ? privateIp(a.ip, 'Device address') : '' }) },
+  ddns: (d) => d.ddns!(),
+  setDdns: (d, a) => d.setDdns!({
+    enabled: bool(a.enabled, 'Enabled'), provider: plain(text(a.provider, 'Service', 60), 'Service'), host: plain(text(a.host, 'Address', 120), 'Address'),
+    username: plain(text(a.username, 'Username', 80), 'Username'), ...(a.password ? { password: str(a.password, 'Password', 80) } : {}),
+  }),
+  mobile: (d) => d.mobile!(),
+  setNetwork: (d, a) => d.setNetwork!(text(a.network, 'Network', 40)),
+  messages: (d) => d.messages!(),
   reconnect: (d) => d.reconnect!(),
   reboot: (d) => d.reboot!(),
 }
-export const READS = new Set(['wifi', 'lan', 'blockedSites', 'forwards', 'toggles'])
+export const READS = new Set(['wifi', 'lan', 'blockedSites', 'forwards', 'toggles', 'mobile', 'messages', 'line', 'wifiHours', 'dmz', 'ddns'])
 
+
+/** A saved login follows the new password. If it cannot, it goes: the old one would only cost the owner a try. */
+async function keepLogin(id: string, password: string) {
+  const login = await loadLogin(id)
+  if (login) await saveLogin(id, { ...login, password }).catch(() => forgetLogin(id))
+}
 
 export type By = 'user' | 'assistant' | 'ai'
 /** The single way to change the router: validated, logged, and followed by a fresh poll. */
@@ -81,8 +106,9 @@ export async function call(method: string, args: Args = {}, by: By = 'user'): Pr
   const { driver, router } = session.need()
   if (!run || !(session.capabilities as string[]).includes(method)) throw new RouterError('unsupported', 'This router does not offer that.')
   const out = await session.turn(() => run(driver, args))
+  if (method === 'changePassword') await keepLogin(router.id, String(args.newPassword).trim())
   if (!READS.has(method)) {
-    logEvent(router.id, method, { ...Object.fromEntries(Object.entries({ ...args, ...(args.patch as Args) }).filter(([k]) => !/password|patch/i.test(k))), by })
+    logEvent(router.id, method, { ...Object.fromEntries(Object.entries({ ...args, ...(args.patch as Args) }).filter(([k]) => !/password|patch|username/i.test(k))), by })
     wake()
   }
   return out ?? { ok: true }

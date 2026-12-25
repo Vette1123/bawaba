@@ -6,9 +6,10 @@ import {
 } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { hardwarePin, later, ownIps, realMacs } from './os.ts'
+import { forgetProvider } from './isp.ts'
 import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 
-export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number }
+export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number; mac?: string | null }
 export interface DeviceView extends Device { name: string; isSelf: boolean; randomMac: boolean; isNew: boolean; pausedUntil: number | null; blockedBy: string[]; group: string | null; allowance: { minutes: number; used: number } | null; firstSeen: number; lastSeen: number; rxBps?: number; txBps?: number }
 export interface Snapshot {
   at: number
@@ -53,6 +54,15 @@ export function pinFor(pin: string | undefined, secure: boolean, hardware: strin
 const routerRow = (id: string) => db.prepare('SELECT * FROM routers WHERE id = ?').get(id) as unknown as SavedRouter | undefined
 export const savedRouters = () => db.prepare('SELECT * FROM routers ORDER BY last_used DESC').all() as unknown as SavedRouter[]
 
+/** The router said no to the saved password: it changed, or on some models someone else was signed in. */
+export const refused = (id: string) => setting.get(`refused:${id}`, false)
+
+/** The saved router that is really the one at this address. One saved before Bawaba kept hardware addresses still counts. */
+export function sameRouter<R extends Pick<SavedRouter, 'host' | 'family' | 'mac'>>(rows: R[], host: string, family: string, mac: string | null): R | undefined {
+  const here = rows.filter((r) => r.host === host && r.family === family)
+  return here.find((r) => mac && r.mac === mac) ?? here.find((r) => !mac || !r.mac)
+}
+
 class Session {
   #turn: Promise<unknown> = Promise.resolve()
   #connecting: { key: string; done: Promise<Snapshot | null> } | null = null
@@ -74,63 +84,115 @@ class Session {
    * One conversation with the router at a time. Its write tokens work once, so a reading in the middle of a change would
    * spoil the change. Never call this from inside itself.
    */
-  turn<T>(f: () => Promise<T>): Promise<T> {
-    const run = this.#turn.then(f)
+  turn<T>(f: () => Promise<T>, check = true): Promise<T> {
+    const run = this.#turn.then(async () => { if (check) await this.#still(); return f() })
     this.#turn = run.catch(() => {})
     return run
   }
 
   /**
+   * Another home can have another router at the same address. A driver signs in again by itself when it has to, so it is
+   * asked nothing once a different router answers there: this one's password would go to it.
+   */
+  async #still() {
+    const r = this.router
+    const now = r?.mac ? await this.hardware(r.host) : null
+    if (now && now !== `mac:${r!.mac}`) throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: r!.id, name: r!.name ?? r!.model })
+  }
+
+  get connecting() { return !!this.#connecting }
+  hardware = hardwarePin
+  /** Ends whatever only Bawaba would have ended on the present router, then runs `go`. */
+  beforeLeaving: <T>(go: () => Promise<T>) => Promise<T> = (go) => go()
+
+  /**
    * A second tap while the first sign-in is still running shares it: each extra try could cost one of the router's three.
    * Another router, or another password, waits its turn instead of being answered with the first one's result.
    */
-  async connect(host: string, creds: Credentials, remember: boolean): Promise<Snapshot | null> {
-    const key = JSON.stringify([host, creds.username, creds.password])
+  async connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string } = {}): Promise<Snapshot | null> {
+    const key = JSON.stringify([host, creds?.username, creds?.password, as.id])
     while (this.#connecting && this.#connecting.key !== key) await this.#connecting.done.catch(() => {})
-    this.#connecting ??= { key, done: this.#connect(host, creds, remember).finally(() => { this.#connecting = null }) }
+    // Bawaba was about to sign in by itself, and the owner was quicker.
+    if (as.id && this.router?.id === as.id && this.snapshot && !this.snapshot.error) return this.snapshot
+    this.#connecting ??= { key, done: this.#connect(host, creds, remember, as).finally(() => { this.#connecting = null }) }
     return this.#connecting.done
   }
 
-  async #connect(host: string, creds: Credentials, remember: boolean) {
-    const found = await identify(host)
-    const id = `${found.family}@${host}`
-    const known = routerRow(id)
+  /**
+   * Who answers at this address, and which saved router that is. Another router can sit at the same address in another
+   * home, and it must not be handed this one's password. `watch` is without a sign-in, so any router will do.
+   */
+  async locate(host: string, watch: boolean, id?: string) {
+    const found = await identify(host).catch((e: RouterError) => {
+      if (!watch || e.code !== 'unreachable') throw e
+      return { family: 'any', model: 'Router', secure: false } // no web page, but still the way to the internet
+    })
+    if (watch) found.family = 'any'
+    const hardware = await this.hardware(host), mac = hardware?.slice(4) ?? null
+    const want = id ? routerRow(id) : undefined
+    if (want && ((want.mac && mac && want.mac !== mac) || want.family !== found.family)) {
+      if (found.family === 'any' && want.mac === mac) throw new RouterError('unreachable', 'The router is still starting.')
+      throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: want.id, name: want.name ?? want.model })
+    }
+    if (!watch && found.family === 'any') throw new RouterError('unsupported', 'Bawaba cannot sign in to this router yet.')
+    return { found, hardware, mac, known: want ?? sameRouter(savedRouters(), host, found.family, mac) }
+  }
+
+  /** Without `creds` Bawaba only watches from this Mac, and nothing on the router is read or changed. */
+  async #connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string }) {
+    const { found, hardware, mac, known } = await this.locate(host, !creds, as.id)
+    const id = known?.id ?? `${found.family}@${host}${mac ? `#${mac}` : ''}`
     let pin = known?.pin ?? undefined
-    // Another router can sit at the same address in another home. It must not be handed this one's password.
-    pin = pinFor(pin, found.secure, !found.secure || pin?.startsWith('mac:') ? await hardwarePin(host) : null)
-    const http = new RouterHttp(host, { secure: found.secure, pin: found.secure ? pin : undefined, onPin: (fp) => (pin = fp) })
+    pin = creds ? pinFor(pin, found.secure, hardware) : hardware ?? undefined
+    const http = new RouterHttp(host, { secure: found.secure, ...(creds && { pin: found.secure ? pin : undefined, onPin: (fp: string) => (pin = fp) }) })
     const driver = createDriver(found.family, http)
     try {
-      await this.turn(() => driver.login(creds))
+      if (creds) await this.turn(() => driver.login(creds), false)
     } catch (e) {
       logEvent(id, 'login_failed', { code: (e as RouterError).code ?? 'error' })
+      if (known && (e as RouterError).code === 'cert_changed') (e as RouterError).detail.id = known.id
       throw e
     }
-    await this.disconnect()
-    db.prepare(`INSERT INTO routers (id, host, family, model, pin, username, last_used) VALUES (?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (id) DO UPDATE SET model = excluded.model, pin = excluded.pin, username = excluded.username, last_used = excluded.last_used`)
-      .run(id, host, found.family, found.model, pin ?? null, creds.username, Date.now())
+    // Only now, so a switch that fails leaves the present router and its pauses as they were.
+    await (this.router && (this.router.id !== id || !creds) ? this.beforeLeaving(() => this.disconnect()) : this.disconnect())
+    // Watched without a password until now: its names and history carry on under the real entry.
+    const watched = creds && mac ? routerRow(`any@${host}#${mac}`) : undefined
+    if (watched) {
+      for (const t of ['devices', 'usage', 'events']) {
+        db.prepare(`UPDATE OR IGNORE ${t} SET router = ? WHERE router = ?`).run(id, watched.id)
+        db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(watched.id) // what the real entry already has
+      }
+      db.prepare('DELETE FROM routers WHERE id = ?').run(watched.id)
+    }
+    db.prepare(`INSERT INTO routers (id, host, family, model, pin, username, last_used, name, mac) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET model = excluded.model, pin = excluded.pin, username = excluded.username, last_used = excluded.last_used,
+        name = coalesce(excluded.name, name), mac = coalesce(excluded.mac, mac)`)
+      .run(id, host, found.family, found.model, pin ?? null, creds?.username ?? null, Date.now(), as.name || known?.name || watched?.name || null, mac)
     this.driver = driver
     this.router = routerRow(id)!
     this.#last = null
     this.#tick = 0
     this.signedOut = false
     logEvent(id, 'connected', { model: found.model })
+    forgetProvider()
     await this.poll()
-    if (remember) await saveLogin(id, creds)
+    if (creds && remember) await saveLogin(id, creds)
+    // A new password that is not saved says nothing about the refused one that is.
+    if (creds && (remember || creds.known)) setting.set(`refused:${id}`, false)
     return this.snapshot
   }
 
-  async connectSaved(id: string) {
+  /** A refused password is kept but never sent again by itself: three misses lock the router. `again` is the owner asking for it. */
+  async connectSaved(id: string, again = false) {
     const r = routerRow(id)
+    if (r?.family === 'any') return this.connect(r.host, null, false, { id })
     const creds = r && (await loadLogin(id))
-    if (!r || !creds) throw new RouterError('bad_credentials', 'No saved login for this router.', { noLogin: true })
+    if (!r || !creds || (!again && refused(id))) throw new RouterError('bad_credentials', 'No saved login for this router.', { noLogin: true })
     try {
-      return await this.connect(r.host, { ...creds, known: true }, false)
+      return await this.connect(r.host, { ...creds, known: true }, false, { id })
     } catch (e) {
-      // A refused saved password must not be retried on every start: three misses lock the router.
       // A refusal the router did not count as a miss means another admin was signed in, so the password stays.
-      if ((e as RouterError).code === 'bad_credentials' && (e as RouterError).detail.counted !== false) await forgetLogin(id)
+      if ((e as RouterError).code === 'bad_credentials' && (e as RouterError).detail.counted !== false) setting.set(`refused:${id}`, true)
       throw e
     }
   }
@@ -140,7 +202,7 @@ class Session {
     this.driver = null
     this.router = null
     this.snapshot = null
-    if (d) await this.turn(() => d.logout()).catch(() => {})
+    if (d) await this.turn(() => d.logout(), false).catch(() => {})
     emit('snapshot', null)
   }
 
@@ -148,8 +210,16 @@ class Session {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
     for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
-    for (const k of ['door', 'priority', 'lockdown', 'checked']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
+    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
+  }
+
+  /** What the owner calls this router. Empty goes back to its model. */
+  rename(id: string, name: string) {
+    if (!db.prepare('UPDATE routers SET name = ? WHERE id = ?').run(name || null, id).changes) throw new RouterError('invalid', 'That router is not saved here.')
+    if (this.router?.id !== id) return
+    this.router.name = name || null
+    if (this.snapshot) { this.snapshot = { ...this.snapshot, router: { ...this.snapshot.router, name: name || null } }; emit('snapshot', this.snapshot) }
   }
 
   need(): { driver: Driver; router: SavedRouter } {
@@ -158,7 +228,7 @@ class Session {
   }
 
   poll() {
-    return this.turn(() => this.#poll())
+    return this.turn(() => this.#poll(), false)
   }
 
   async #poll() {
@@ -175,6 +245,7 @@ class Session {
       try { return await p } catch (e) { if (['unreachable', 'expired', 'bad_credentials', 'locked', 'cert_changed', 'session_busy'].includes((e as RouterError).code)) throw e; return undefined }
     }
     try {
+      await this.#still()
       const raw = await driver.devices()
       if (slow) {
         snap.info = (await soft(driver.info())) ?? snap.info

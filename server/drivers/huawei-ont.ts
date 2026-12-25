@@ -3,7 +3,7 @@ import { RouterHttp, type Reply } from './http.ts'
 import { objects, records, vars } from './jsdata.ts'
 import {
   normMac, RouterError, type Band, type Credentials, type Device, type Driver, type LanPatch, type LanSettings, type LineStats, type RouterInfo,
-  type Toggle, type WanStatus, type WifiNetwork, type WifiPatch,
+  type Ddns, type Dmz, type OffHours, type PortForward, type Toggle, type WanStatus, type WifiNetwork, type WifiPatch,
 } from './types.ts'
 
 /**
@@ -29,7 +29,30 @@ const PAGE = {
   channels: 'html/amp/common/WlanChannel.asp',
   dhcp: 'html/bbsp/dhcpservercfg/dhcp2.asp',
   upnp: 'html/bbsp/upnp/upnp.asp',
+  wanList: 'html/bbsp/common/getwanlist.asp',
+  forwards: 'html/bbsp/portmapping/portmapping_dtedata.asp',
+  dmz: 'html/bbsp/dmz/dmz_dtedata.asp',
+  ddns: 'html/bbsp/ddns/ddns_tedata.asp',
+  hours: 'html/amp/wifische/WlanSchedule.asp',
+  led: 'html/ssmp/ledcfg/ledcfg.asp',
+  firewall: 'html/bbsp/firewalllevel/firewalllevel.asp',
+  alg: 'html/bbsp/alg/alg.asp',
+  dos: 'html/bbsp/Dos/Dos.asp',
 }
+const SHUTDOWN = `InternetGatewayDevice.LANDevice.1.X_HW_WLANShutDownCtrl`
+const LEVEL = 'InternetGatewayDevice.X_HW_Security.Firewall.Level.'
+/** The firewall levels this firmware's page sends, by its own names. */
+const FIREWALL: Record<string, Record<string, string>> = {
+  off: { 'x.Enable': '0', 'x.AdvancedLevel': '' }, low: { 'x.Enable': '1', 'x.AdvancedLevel': `${LEVEL}1` }, high: { 'x.Enable': '1', 'x.AdvancedLevel': `${LEVEL}2` },
+}
+/** Our id, the name the ALG page reads, the name it sends. */
+const ALG = [['alg_ftp', 'FTPEnable', 'FtpEnable'], ['alg_tftp', 'TFTPEnable', 'TftpEnable'], ['alg_h323', 'H323Enable', 'H323Enable'], ['alg_sip', 'SipEnable', 'SipEnable'],
+  ['alg_rtsp', 'RTSPEnable', 'RTSPEnable'], ['alg_pptp', 'PptpEnable', 'PptpEnable'], ['alg_l2tp', 'L2TPForward', 'L2TPForward'], ['alg_ipsec', 'IPSecForward', 'IPSecForward']] as const
+/** On this model the page's one flood switch drives both ping fields. */
+const DOS = { dos_syn: ['SynFloodEn'], dos_ping: ['IcmpEchoReplyEn', 'PingSweepEn'], dos_icmp_redirect: ['IcmpRedirectEn'], dos_land: ['LandEn'], dos_smurf: ['SmurfEn'], dos_winnuke: ['WinnukeEn'] }
+const DOS_FIELDS = ['SynFloodEn', 'IcmpEchoReplyEn', 'IcmpRedirectEn', 'LandEn', 'SmurfEn', 'WinnukeEn', 'PingSweepEn']
+/** The server each provider's choice fills in on the DDNS page. */
+const DDNS_SERVER: Record<string, string> = { dyndns: 'members.dyndns.org', 'dyndns-static': 'members.dyndns.org', easydns: 'members.easydns.com', 'no-ip': 'dynupdate.no-ip.com' }
 const LAN = 'InternetGatewayDevice.LANDevice.1'
 /** What the router's own page sends for each choice. */
 const SECURITY: Record<string, Record<string, string>> = {
@@ -60,6 +83,10 @@ const tenths = (n: number | undefined) => (n === undefined ? undefined : n / 10)
 const absent = (e: RouterError) => { if (e.code === 'unsupported' && Number(e.detail.status) < 500) return null; throw e }
 const safeName = (s: string) => s.replace(/[^\w .-]/g, '').slice(0, 31) || 'Device'
 const ssidBand = (inst: string): Band => (Number(inst) >= 5 ? '5' : '2.4')
+const ipNum = (ip: string) => ip.split('.').reduce((sum, x) => sum * 256 + Number(x), 0)
+/** "80", "80:90" or "80:0", as the port mapping page stores them. */
+const ports = (s: string) => { const [a, b] = s.split(':').map(Number); return [a!, b || a!] as const }
+const clock = (s: string) => { const [h, m] = s.split(':').map(Number); return h! * 60 + (m || 0) }
 
 export class HuaweiOnt implements Driver {
   readonly family = 'huawei-ont'
@@ -180,7 +207,7 @@ export class HuaweiOnt implements Driver {
   }
 
   /** One write. Tokens are single use, so each call reads a fresh one from the page it acts on. */
-  async write(verb: 'set' | 'add' | 'del', page: string, targets: Record<string, string>, fields: Record<string, string>) {
+  async write(verb: 'set' | 'add' | 'del' | 'addcfgajax', page: string, targets: Record<string, string>, fields: Record<string, string>) {
     const token = this.#token(await this.page(page)) ?? (await this.page('html/ssmp/common/GetRandToken.asp', '')).trim()
     if (!/^[0-9a-f]{16,}$/i.test(token)) throw new RouterError('rejected', 'The router did not issue a write token.')
     const query = [...Object.entries(targets).map(([k, v]) => `${k}=${v}`), `RequestFile=${page}`].join('&')
@@ -420,17 +447,238 @@ export class HuaweiOnt implements Driver {
     }, taken, 'The router accepted the change but did not save it.')
   }
 
-  async toggles(): Promise<Toggle[]> {
-    const t = await this.page(PAGE.upnp).catch(absent)
-    const on = t?.match(/enblMainUpnp\s*=\s*['"]([01])['"]/)?.[1]
+  /** A page this firmware lacks just leaves its switches out. */
+  async #optional(page: string) {
+    return (await this.page(page).catch(absent)) ?? ''
+  }
+
+  async #upnp(): Promise<Toggle[]> {
+    const on = (await this.#optional(PAGE.upnp)).match(/enblMainUpnp\s*=\s*['"]([01])['"]/)?.[1]
     return on ? [{ id: 'upnp', value: on, options: ['0', '1'] }] : []
   }
 
+  /** The page numbers them 0 lights on, 1 off, 2 off at set hours. */
+  async #led(): Promise<Toggle[]> {
+    const v = vars(await this.#optional(PAGE.led)).EnableLedSwitch
+    if (!/^[012]$/.test(v ?? '')) return []
+    return [{ id: 'led', value: v === '2' ? 'schedule' : v === '0' ? '1' : '0', options: ['0', '1', ...(v === '2' ? ['schedule'] : [])] }]
+  }
+
+  async #firewall(): Promise<Toggle[]> {
+    const v = vars(await this.#optional(PAGE.firewall))
+    if (v.CfgModeWord !== 'DTEDATA2WIFI' || v.Tr181FltsecEnable === undefined) return []
+    const value = v.Tr181FltsecEnable === '0' ? 'off' : v.AdvancedLevelValue === `${LEVEL}1` ? 'low' : v.AdvancedLevelValue === `${LEVEL}2` ? 'high' : 'standard'
+    return [{ id: 'firewall', value, options: [...new Set([...Object.keys(FIREWALL), value])] }]
+  }
+
+  async #algRow() {
+    return records(await this.#optional(PAGE.alg), 'stAlg').find((r) => r.domain)
+  }
+
+  async #dosRow() {
+    return records(await this.#optional(PAGE.dos), 'stDos').find((r) => r.domain)
+  }
+
+  async #alg(): Promise<Toggle[]> {
+    const row = await this.#algRow()
+    return ALG.flatMap(([id, read]) => (/^[01]$/.test(row?.[read] ?? '') ? [{ id, value: row![read]!, options: ['0', '1'] }] : []))
+  }
+
+  async #dos(): Promise<Toggle[]> {
+    const row = await this.#dosRow()
+    return Object.entries(DOS).flatMap(([id, keys]) => (keys.every((k) => /^[01]$/.test(row?.[k] ?? ''))
+      ? [{ id, value: keys.every((k) => row![k] === '1') ? '1' : '0', options: ['0', '1'] }] : []))
+  }
+
+  async toggles(): Promise<Toggle[]> {
+    const out: Toggle[] = []
+    for (const read of [() => this.#upnp(), () => this.#led(), () => this.#firewall(), () => this.#alg(), () => this.#dos()]) out.push(...await read())
+    return out
+  }
+
   async setToggle(id: string, value: string) {
-    if (id !== 'upnp' || !['0', '1'].includes(value)) throw new RouterError('invalid', 'No such switch.')
+    const group = id === 'upnp' ? () => this.#upnp() : id === 'led' ? () => this.#led() : id === 'firewall' ? () => this.#firewall()
+      : id.startsWith('alg_') ? () => this.#alg() : id.startsWith('dos_') ? () => this.#dos() : null
+    const known = id === 'firewall' ? Object.hasOwn(FIREWALL, value) : ['0', '1'].includes(value)
+    if (!group || !known) throw new RouterError('invalid', 'No such switch.')
     const root = 'InternetGatewayDevice.X_HW_'
-    await this.write('set', PAGE.upnp, { x: `${root}MainUPnP`, y: `${root}SlvUPnP` }, { 'x.Enable': value, 'y.Enable': value })
-    if ((await this.toggles())[0]?.value !== value) throw new RouterError('rejected', 'The router accepted the change but did not save it.')
+    let send: () => Promise<void>
+    if (id === 'upnp') send = () => this.write('set', PAGE.upnp, { x: `${root}MainUPnP`, y: `${root}SlvUPnP` }, { 'x.Enable': value, 'y.Enable': value })
+    else {
+      if (!(await group()).some((t) => t.id === id)) throw new RouterError('invalid', 'No such switch.')
+      if (id === 'led') send = () => this.write('set', PAGE.led, { x: `${root}SSMPPDT.Deviceinfo` }, { 'x.X_HW_LedSwitch': value === '1' ? '0' : '1' })
+      else if (id === 'firewall') send = () => this.write('set', PAGE.firewall, { x: `${root}Security.Firewall` }, FIREWALL[value]!)
+      else if (id.startsWith('alg_')) {
+        const row = (await this.#algRow())!
+        // The page always sends the whole form, so everything else goes back as the router reported it.
+        const fields: Record<string, string> = Object.fromEntries(ALG.map(([i, read, name]) => [`x.${name}`, i === id ? value : row[read]!]))
+        Object.assign(fields, { 'x.RTCPEnable': row.RTCPEnable!, 'x.RTCPPort': row.RTCPPort! })
+        send = () => this.write('set', PAGE.alg, { x: `${root}ALG` }, fields)
+      } else {
+        const row = (await this.#dosRow())!
+        const mine: string[] = DOS[id as keyof typeof DOS]
+        const fields = Object.fromEntries(DOS_FIELDS.map((k) => [`x.${k}`, mine.includes(k) ? value : row[k]!]))
+        send = () => this.write('set', PAGE.dos, { x: `${root}Security.Dosfilter` }, fields)
+      }
+    }
+    const taken = await this.#lossy(send)
+    await this.#confirm(async () => (await group()).find((t) => t.id === id)?.value === value, taken, 'The router accepted the change but did not save it.')
+  }
+
+  // ---- the internet connection that rules hang on
+
+  /** A rule on any other connection is saved and does nothing, so there must be exactly one to choose. */
+  async #internetWan() {
+    const t = await this.page(PAGE.wanList, '')
+    // Columns of the two constructors: status, mode, NAT, service list, extra service list, TR-069 flag, IPv4.
+    const good = ([['WanIP', [12, 13, 18, 26, 27, 28, 30]], ['WanPPP', [12, 13, 16, 27, 28, 29, 32]]] as const).flatMap(([ctor, at]) =>
+      objects(t, ctor).filter((a) => {
+        const [status, mode, nat, services, extra, tr069, ipv4] = at.map((i) => a[i] ?? '')
+        return status === 'Connected' && mode === 'IP_Routed' && nat === '1' && tr069 === '0' && ipv4 === '1' && (extra || services)!.toUpperCase().includes('INTERNET')
+      }).map((a) => a[0]!))
+    if (good.length !== 1) throw new RouterError('unsupported', good.length ? 'The router has more than one internet connection, so Bawaba cannot tell where this rule belongs.' : 'The router shows no connected internet connection.')
+    return good[0]!
+  }
+
+  // ---- port forwarding
+
+  async #mappings() {
+    const t = await this.page(PAGE.forwards)
+    const lists = records(t, 'stPortMappingPortList').filter((p) => p.domain?.startsWith('InternetGatewayDevice.'))
+    return records(t, 'stPortMap').filter((r) => r.domain?.startsWith('InternetGatewayDevice.') && r.InClient)
+      .map((r) => Object.assign(r, { ports: lists.filter((p) => p.domain!.startsWith(`${r.domain}.X_HW_Portlist.`)) }))
+  }
+
+  async forwards(): Promise<PortForward[]> {
+    return (await this.#mappings()).flatMap((r) => r.ports.map((p) => {
+      const [externalStart, externalEnd] = ports(p.ExternalPort!)
+      return {
+        id: r.ports.length > 1 ? `${r.domain}#${p.domain!.split('.').pop()}` : r.domain!, name: r.Description ?? '', enabled: r.ProtMapEnabled === '1',
+        protocol: p.Protocol!.toUpperCase() as PortForward['protocol'], externalStart, externalEnd, internalIp: r.InClient!, internalPort: ports(p.InternalPort!)[0],
+      }
+    }))
+  }
+
+  async addForward(f: Omit<PortForward, 'id'>) {
+    const wan = await this.#internetWan()
+    const span = f.externalEnd - f.externalStart
+    if (f.internalPort + span > 65535) throw new RouterError('invalid', 'The device ports would run past 65535.')
+    const before = await this.forwards()
+    if (before.some((o) => o.externalStart <= f.externalEnd && f.externalStart <= o.externalEnd && (o.protocol === f.protocol || [o.protocol, f.protocol].includes('TCP/UDP')))) {
+      throw new RouterError('invalid', 'Another rule already uses these ports.')
+    }
+    const x = 'GROUP_a_x', y = 'GROUP_a_ya'
+    const taken = await this.#lossy(() => this.write('addcfgajax', PAGE.forwards, { [x]: `${wan}.PortMapping`, [y]: `${x}.X_HW_Portlist` }, {
+      [`${x}.PortMappingEnabled`]: f.enabled ? '1' : '0', [`${x}.PortMappingDescription`]: f.name, [`${x}.InternalClient`]: f.internalIp,
+      [`${x}.RemoteHost`]: '', [`${x}.X_HW_RemoteHostRange`]: '', [`${x}.X_HW_ExternalIP`]: '',
+      [`${y}.Protocol`]: f.protocol, [`${y}.InternalPort`]: span ? `${f.internalPort}:${f.internalPort + span}` : String(f.internalPort),
+      [`${y}.ExternalPort`]: `${f.externalStart}:${f.externalEnd}`,
+    }))
+    await this.#confirm(async () => (await this.forwards()).some((o) => o.id.startsWith(`${wan}.`) && !before.some((b) => b.id === o.id)
+      && (['protocol', 'externalStart', 'externalEnd', 'internalIp', 'internalPort', 'enabled'] as const).every((k) => o[k] === f[k])), taken, 'The router did not save the port rule.')
+  }
+
+  async removeForward(id: string) {
+    const rule = (await this.#mappings()).find((r) => r.domain === id.split('#')[0])
+    if (!rule) throw new RouterError('invalid', 'No such port rule.')
+    if (rule.ports.length > 1) throw new RouterError('unsupported', 'This rule holds several port ranges. Remove it on the router page.')
+    const taken = await this.#lossy(() => this.write('del', PAGE.forwards, {}, { [rule.domain!]: '' }))
+    await this.#confirm(async () => !(await this.#mappings()).some((r) => r.domain === rule.domain), taken, 'The router still lists this rule.')
+  }
+
+  // ---- DMZ and dynamic DNS
+
+  async #dmzRow() {
+    const wan = await this.#internetWan()
+    return { wan, row: records(await this.page(PAGE.dmz), 'stDMZInfo', ['domain', 'DMZEnable', 'DMZHostIPAddress']).find((r) => r.domain?.startsWith(`${wan}.`)) }
+  }
+
+  async dmz(): Promise<Dmz> {
+    const { row } = await this.#dmzRow()
+    return { enabled: row?.DMZEnable === '1', ip: row?.DMZHostIPAddress ?? '' }
+  }
+
+  async setDmz(d: Dmz) {
+    const { wan, row } = await this.#dmzRow()
+    if (!row && !d.enabled) return
+    const ip = d.ip || row?.DMZHostIPAddress || ''
+    if (d.enabled) {
+      const lan = await this.lan()
+      const mask = ipNum(lan.subnet)
+      if (!ip || ip === lan.routerIp || (ipNum(ip) & mask) !== (ipNum(lan.routerIp) & mask)) throw new RouterError('invalid', 'Choose a device in your home network.')
+    }
+    const taken = await this.#lossy(() => this.write(row ? 'set' : 'add', PAGE.dmz, { x: `${wan}.X_HW_DMZ` }, { 'x.DMZEnable': d.enabled ? '1' : '0', 'x.DMZHostIPAddress': ip }))
+    await this.#confirm(async () => {
+      const now = await this.dmz()
+      return now.enabled === d.enabled && (!d.enabled || now.ip === ip)
+    }, taken, 'The router did not save the DMZ setting.')
+  }
+
+  async #ddnsRow() {
+    const wan = await this.#internetWan()
+    return { wan, row: records(await this.page(PAGE.ddns), 'stDdns').find((r) => r.domain?.startsWith(`${wan}.`)) }
+  }
+
+  async ddns(): Promise<Ddns> {
+    const { row } = await this.#ddnsRow()
+    return { enabled: row?.Enable === '1', provider: row?.Provider ?? '', host: row?.DomainName ?? '', username: row?.Username ?? '', providers: [...new Set([...Object.keys(DDNS_SERVER), ...(row?.Provider ? [row.Provider] : [])])] }
+  }
+
+  async setDdns(d: Ddns & { password?: string }) {
+    const { wan, row } = await this.#ddnsRow()
+    if (!row && !d.enabled) return
+    const same = row?.Provider === d.provider
+    const server = same ? row!.HostName : DDNS_SERVER[d.provider]
+    if (!server) throw new RouterError('invalid', `Bawaba can set ${Object.keys(DDNS_SERVER).join(', ')} on this router.`)
+    if (!d.host || !d.username || (!same && !d.password)) throw new RouterError('invalid', 'Enter the domain, username and password.')
+    const taken = await this.#lossy(() => this.write(row ? 'set' : 'add', PAGE.ddns, { x: row ? row.domain! : `${wan}.X_HW_DDNSConfiguration` }, {
+      'x.DDNSCfgEnabled': d.enabled ? '1' : '0', 'x.DDNSProvider': d.provider, 'x.DDNSUsername': d.username, ...(d.password && { 'x.DDNSPassword': d.password }),
+      'x.ServicePort': same ? row!.Port! : '80', 'x.DDNSDomainName': d.host, 'x.DDNSHostName': server,
+    }))
+    await this.#confirm(async () => {
+      const now = await this.ddns()
+      return (['enabled', 'provider', 'host', 'username'] as const).every((k) => now[k] === d[k])
+    }, taken, 'The router did not save the dynamic DNS setting.')
+  }
+
+  // ---- Wi-Fi off hours
+
+  /** The page is the router's "automatic Wi-Fi shutdown": each duration is time with Wi-Fi off. Its days run 1 Monday to 7 Sunday. */
+  async #schedule() {
+    const t = await this.page(PAGE.hours)
+    const enabled = vars(t).wlanSchecuelEnable
+    if (enabled === undefined) throw new RouterError('unsupported', 'The router did not show its Wi-Fi schedule.')
+    const set = records(t, 'stDuration').filter((r) => /\.Duration\.\d$/.test(r.domain ?? '') && (r.StartTime || r.EndTime))
+    if (set.length > 1) throw new RouterError('unsupported', 'The router already holds several Wi-Fi off times. Change them on the router page.')
+    return { enabled: enabled === '1', one: set[0] }
+  }
+
+  async wifiHours(): Promise<OffHours> {
+    const { enabled, one } = await this.#schedule()
+    const days = one ? one.RepeatDay!.split(',').map((d) => Number(d) % 7).sort().join('') : '0123456'
+    return { enabled: enabled && !!one, start: one ? clock(one.StartTime!) : 0, stop: one ? clock(one.EndTime!) : 0, days }
+  }
+
+  async setWifiHours(h: OffHours) {
+    const now = await this.wifiHours()
+    const changed = h.enabled && (h.start !== now.start || h.stop !== now.stop || h.days !== now.days || !(await this.#schedule()).one)
+    if (changed && (h.start === h.stop || !h.days)) throw new RouterError('invalid', 'Choose a start and an end that differ, and at least one day.')
+    let taken = true
+    if (changed) {
+      const at = (min: number) => `${Math.floor(min / 60)}:${min % 60}`
+      const days = [...h.days].map((d) => Number(d) || 7).sort().join(',')
+      const targets: Record<string, string> = {}, fields: Record<string, string> = {}
+      for (const i of [1, 2, 3, 4]) {
+        targets[`x${i}`] = `${SHUTDOWN}.Duration.${i}`
+        Object.assign(fields, { [`x${i}.StartTime`]: i === 1 ? at(h.start) : '', [`x${i}.EndTime`]: i === 1 ? at(h.stop) : '', [`x${i}.RepeatDay`]: i === 1 ? days : '1,2,3,4,5,6,7' })
+      }
+      taken = await this.#lossy(() => this.write('set', PAGE.hours, targets, fields))
+    }
+    if (h.enabled !== (await this.#schedule()).enabled) taken = (await this.#lossy(() => this.write('set', PAGE.hours, { x: SHUTDOWN }, { 'x.Enable': h.enabled ? '1' : '0' }))) && taken
+    await this.#confirm(async () => {
+      const got = await this.wifiHours()
+      return got.enabled === h.enabled && (!h.enabled || (got.start === h.start && got.stop === h.stop && got.days === [...h.days].sort().join('')))
+    }, taken, 'The router did not save the Wi-Fi schedule.')
   }
 
   // ---- blocking
