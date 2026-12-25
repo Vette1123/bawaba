@@ -1,5 +1,6 @@
 import { db, logEvent } from './db.ts'
-import { everyPoll, gatewayIp, notify, session } from './session.ts'
+import { everyPoll, gatewayIp, session } from './session.ts'
+import { notify } from './notify.ts'
 import { ping } from './tools/net.ts'
 
 db.exec('CREATE TABLE IF NOT EXISTS health (at INTEGER PRIMARY KEY, gw REAL, net REAL, loss REAL NOT NULL)')
@@ -27,7 +28,7 @@ everyPoll(async () => {
   } else if (misses === 0 && isDown) {
     const minutes = Math.max(1, Math.round((now - down!.at) / 60_000))
     logEvent(session.router?.id ?? null, 'internet_up', { minutes })
-    notify('Bawaba', `Internet is back after ${minutes} min`)
+    notify('internet', { minutes })
     down = { at: now, kind: 'internet_up' }
   }
 })

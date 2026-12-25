@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { aiAccess, callAi, shareReport } from './ai.ts'
 import { autopilot, apply, benchmarkDns, checkup, dismiss, goal, history, lastReport, lastRun, undo } from './assistant.ts'
-import { block, cutEveryone, pause, schedules } from './access.ts'
+import { block, cutEveryone, extraTime, kick, letIn, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
 import { appLock } from './applock.ts'
 import { bad, bool, call, int, privateIp, str, text, validIps, type Args } from './calls.ts'
 import { db, logEvent, setting } from './db.ts'
@@ -9,12 +9,15 @@ import { families, identify } from './drivers/registry.ts'
 import { normMac, RouterError } from './drivers/types.ts'
 import { healthHistory } from './health.ts'
 import { nativeKey } from './native.ts'
+import { addPush, dropPush, pushKey, sendPush } from './notify.ts'
+import { newCode, phoneState, setPhone, unpair, type Caller } from './phone.ts'
 import { emit, gatewayIp, savedRouters, session } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
-import { findMtu, ping, publicIp, quickCheck, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
+import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
 import { speedTest, type SpeedResult } from './tools/speed.ts'
 
-type Handler = (a: Args) => unknown
+/** `who` is empty on the Mac itself. */
+type Handler = (a: Args, who: Caller) => unknown
 const host = (v: unknown) => {
   const h = text(v, 'Address', 253).replace(/^https?:\/\//, '').split('/')[0]!
   return /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(h) ? h : bad('Enter a site or an IP address.')
@@ -25,10 +28,10 @@ const target = async () => session.router?.host ?? (await gatewayIp()) ?? bad('N
 let speeding: Promise<SpeedResult> | null = null
 
 export const api: Record<string, Handler> = {
-  'GET /state': async () => ({
-    locked: appLock.locked,
-    ...(appLock.locked ? {} : {
-      routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, gateway: await gatewayIp(), nativeKey,
+  'GET /state': async (_, who) => ({
+    locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
+    ...(!who.phone && appLock.locked ? {} : {
+      routers: savedRouters().map(({ pin: _pin, ...r }) => r), active: session.router?.id ?? null, gateway: await gatewayIp(), nativeKey: who.phone ? '' : nativeKey,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
       settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), goal: goal(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), ai: aiAccess(), root: join(import.meta.dirname, '..') },
     }),
@@ -47,8 +50,14 @@ export const api: Record<string, Handler> = {
   'POST /call': (a) => call(text(a.method, 'Action'), (a.args ?? {}) as Args),
 
   // devices
-  'POST /device/block': (a) => block(mac(a), bool(a.on, 'on')),
-  'POST /device/pause': (a) => pause(mac(a), int(a.minutes, 'Minutes', 1, 1440)),
+  'POST /device/block': (a, who) => block(mac(a), bool(a.on, 'on'), who.mac),
+  'POST /device/pause': (a, who) => pause(mac(a), int(a.minutes, 'Minutes', 1, 1440), who.mac),
+  'POST /device/kick': (a, who) => kick(mac(a), who.mac),
+  'POST /device/allowance': (a, who) => setAllowance(mac(a), int(a.minutes, 'Minutes', 0, 1440), who.mac),
+  'POST /device/extra-time': (a) => extraTime(mac(a), int(a.minutes, 'Minutes', 5, 1440)),
+  'POST /device/group': (a) => { db.prepare('UPDATE devices SET grp = ? WHERE router = ? AND mac = ?').run(str(a.group, 'Group', 30).trim() || null, id(), mac(a)); return session.poll() },
+  'POST /device/priority': (a) => (a.mac ? setPriority(mac(a), int(a.mbps, 'Speed', 1, 1000), int(a.minutes, 'Minutes', 5, 1440)) : setPriority(null)),
+  'POST /door': (a) => setDoor(a.mode === 'ask' || a.mode === 'open' ? a.mode : bad('Unknown door setting.')),
   'POST /device/everyone': (a) => cutEveryone(bool(a.on, 'on')),
   'POST /device/rename': (a) => {
     const m = mac(a), name = str(a.name, 'Name', 40).trim()
@@ -56,10 +65,11 @@ export const api: Record<string, Handler> = {
     logEvent(id(), 'renamed', { mac: m, name })
     return session.poll()
   },
-  'POST /device/seen': () => { db.prepare('UPDATE devices SET seen_ack = 1 WHERE router = ?').run(id()); return session.poll() },
+  'POST /device/seen': (a) => letIn(a.mac ? [mac(a)] : (session.snapshot?.devices ?? []).filter((d) => d.isNew).map((d) => d.mac)).then(() => session.poll()),
   'POST /device/wake': (a) => wake(mac(a), session.need().router.host.replace(/\.\d+$/, '.255')).then(() => ({ ok: true })),
   'GET /schedules': () => schedules(id()),
-  'POST /schedule': (a) => {
+  'POST /schedule': (a, who) => {
+    protect(mac(a), who.mac)
     const days = str(a.days, 'Days', 7)
     if (!/^[0-6]{1,7}$/.test(days)) bad('Pick at least one day.')
     db.prepare('INSERT INTO schedules (router, mac, days, start, stop) VALUES (?, ?, ?, ?, ?)').run(id(), mac(a), days, int(a.start, 'Start', 0, 1439), int(a.stop, 'End', 0, 1439))
@@ -95,6 +105,7 @@ export const api: Record<string, Handler> = {
   'POST /settings': (a) => {
     if (a.goal !== undefined) setting.set('dnsGoal', ['fast', 'secure', 'family', 'adblock'].includes(a.goal as string) ? a.goal : bad('Unknown DNS goal.'))
     if (a.notifications !== undefined) setting.set('notifications', bool(a.notifications, 'notifications'))
+    if (a.lang !== undefined) setting.set('lang', a.lang === 'ar' ? 'ar' : 'en')
     if (a.ai !== undefined) setting.set('ai', ['off', 'read', 'full'].includes(a.ai as string) ? a.ai : bad('Unknown AI access level.'))
     if (a.onboarded !== undefined) setting.set('onboarded', bool(a.onboarded, 'onboarded'))
     if (a.autopilot !== undefined) {
@@ -113,6 +124,21 @@ export const api: Record<string, Handler> = {
   },
   'POST /settings/app-lock': (a) => appLock.enable(bool(a.on, 'on')),
 
+  // phones
+  'GET /phone': () => phoneState(),
+  'POST /phone': (a) => { setPhone(bool(a.on, 'on')); return phoneState() },
+  'POST /phone/code': () => newCode(),
+  'POST /phone/forget': (a, who) => { unpair(who.phone ?? int(a.id, 'Phone', 1, 1e9)); return { ok: true } },
+  'GET /push/key': () => ({ key: pushKey() }),
+  'POST /push': (a, who) => {
+    const s = (a.sub ?? {}) as { endpoint?: string; keys?: { p256dh?: string; auth?: string } }
+    if (!/^https:\/\/[a-z0-9.-]+\.(googleapis\.com|apple\.com|mozilla\.com|windows\.com)\//i.test(s.endpoint ?? '')) bad('Unknown alert service.')
+    addPush(who.phone ?? null, { endpoint: text(s.endpoint, 'Address', 2000), keys: { p256dh: text(s.keys?.p256dh, 'Key', 200), auth: text(s.keys?.auth, 'Key', 100) } })
+    return { ok: true }
+  },
+  'POST /push/off': (a) => { dropPush(text(a.endpoint, 'Address', 2000)); return { ok: true } },
+  'POST /push/test': () => sendPush({ title: 'Bawaba', body: '👋', url: '#/home', tag: 'test' }).then(() => ({ ok: true })),
+
   // AI apps
   'POST /ai': (a) => callAi(text(a.tool, 'Tool', 60), a.args),
   'GET /report': () => ({ text: shareReport() }),
@@ -126,7 +152,13 @@ export const api: Record<string, Handler> = {
   'POST /tools/trace': (a) => traceroute(host(a.host)),
   'POST /tools/mtu': () => findMtu(),
   'GET /tools/public-ip': () => publicIp(),
-  'GET /tools/signal': () => wifiSignal(),
+  'GET /tools/signal': async (_, who) => {
+    if (!who.mac) return wifiSignal()
+    // On a phone the meter follows the phone: the router says how well it hears it.
+    if (Date.now() - (session.snapshot?.at ?? 0) > 2500) await session.poll()
+    const d = session.snapshot?.devices.find((x) => x.mac === who.mac)
+    return d?.online && d.rssiDbm !== undefined ? { rssi: d.rssiDbm, noise: null, linkMbps: d.linkMbps ?? null, channel: null, band: d.band, widthMhz: null, quality: quality(d.rssiDbm) } : null
+  },
   'POST /tools/scan': async () => {
     const [near, own] = [await wifiScan(), await wifiSignal()]
     return { near, own, best24: rateChannels(near, '2.4', own?.band === '2.4' ? own : undefined), best5: rateChannels(near, '5', own?.band === '5' ? own : undefined) }
@@ -136,3 +168,5 @@ export const api: Record<string, Handler> = {
 }
 /** Reachable while the app lock is on. */
 export const OPEN_WHILE_LOCKED = new Set(['GET /state', 'POST /unlock'])
+/** A phone can do everything but decide who else gets in, or work the lock of the Mac. */
+export const MAC_ONLY = new Set(['GET /phone', 'POST /phone', 'POST /phone/code', 'POST /settings/app-lock', 'POST /unlock', 'POST /lock'])

@@ -154,7 +154,7 @@ export const OPTIONAL = [
 
 export type ErrorCode =
   | 'unreachable' | 'bad_credentials' | 'locked' | 'session_busy' | 'expired' | 'cert_changed'
-  | 'rejected' | 'unsupported' | 'invalid' | 'limit_reached'
+  | 'rejected' | 'unsupported' | 'invalid' | 'limit_reached' | 'bad_code'
 
 export class RouterError extends Error {
   code: ErrorCode

@@ -1,18 +1,17 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
-import { api, OPEN_WHILE_LOCKED } from './api.ts'
+import { api, MAC_ONLY, OPEN_WHILE_LOCKED } from './api.ts'
 import { appLock } from './applock.ts'
 import { prune } from './db.ts'
 import { RouterError } from './drivers/types.ts'
 import { startNative } from './native.ts'
+import { CA_FILE, COOKIE, pair, phoneHosts, startPhone, tailName, track, whoIs, type Caller } from './phone.ts'
 import { savedRouters, session, subscribe } from './session.ts'
 
 const PORT = Number(process.env.PORT ?? 4455)
 const DIST = join(import.meta.dirname, '../dist')
-const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, ...(process.env.BAWABA_DEV ? ['localhost:5173'] : []),
-  // Opt-in: the name this Mac has on the owner's own VPN, e.g. behind `tailscale serve 4455`.
-  ...(process.env.BAWABA_HOST ? [process.env.BAWABA_HOST] : [])])
+const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, ...(process.env.BAWABA_DEV ? ['localhost:5173'] : [])])
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' }
 
 /**
@@ -60,28 +59,47 @@ function serveFile(res: ServerResponse, urlPath: string) {
 
 const STATUS: Record<string, number> = { invalid: 400, bad_credentials: 401, expired: 401, locked: 423, app_locked: 423, unsupported: 404, unreachable: 502 }
 
-const server = http.createServer(async (req, res) => {
+/** `lan` is the port phones use. There, and behind the owner's VPN name, a request needs a paired phone's cookie. */
+export const answer = (lan: boolean) => async (req: IncomingMessage, res: ServerResponse) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
-  if (!trusted(req, HOSTS)) return send(res, 403, { error: { code: 'forbidden', message: 'Cross-site request refused.' } })
+  const vpn = !lan && !!tailName && req.headers.host === tailName
+  const away = lan || vpn
+  if (!trusted(req, lan ? phoneHosts() : vpn ? new Set([tailName!]) : HOSTS)) return send(res, 403, { error: { code: 'forbidden', message: 'Cross-site request refused.' } })
+  if (url.pathname === '/bawaba-ca.crt' && existsSync(CA_FILE)) return void createReadStream(CA_FILE).pipe(res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="bawaba-ca.crt"' }))
   if (!url.pathname.startsWith('/api/')) return serveFile(res, url.pathname)
   const route = `${req.method} ${url.pathname.slice(4)}`
-  if (appLock.locked && !OPEN_WHILE_LOCKED.has(route)) return send(res, 423, { error: { code: 'app_locked', message: 'Bawaba is locked.' } })
+  let who: Caller = {}
+  if (away) {
+    if (route === 'POST /pair') {
+      try {
+        const b = await readJson(req)
+        res.setHeader('Set-Cookie', `${COOKIE}=${pair(String(b.code ?? ''), String(b.name ?? ''))}; Path=/; Max-Age=34560000; HttpOnly; Secure; SameSite=Strict`)
+        return send(res, 200, { ok: true })
+      } catch (e) { return send(res, 400, { error: { code: e instanceof RouterError ? e.code : 'invalid', message: (e as Error).message } }) }
+    }
+    const known = whoIs(req)
+    if (!known) return send(res, 401, { error: { code: 'unpaired', message: 'This phone is not paired with Bawaba.' } })
+    if (MAC_ONLY.has(route)) return send(res, 403, { error: { code: 'mac_only', message: 'Do this on the Mac.' } })
+    who = known
+  }
+  if (!away && appLock.locked && !OPEN_WHILE_LOCKED.has(route)) return send(res, 423, { error: { code: 'app_locked', message: 'Bawaba is locked.' } })
   // The stream reconnects by itself, so it does not count as someone using the app.
-  if (route !== 'GET /stream' && route !== 'GET /state') appLock.touch()
+  if (!away && route !== 'GET /stream' && route !== 'GET /state') appLock.touch()
   if (url.pathname === '/api/stream') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
     const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
     if (session.snapshot) write('snapshot', session.snapshot)
     const off = subscribe(write)
     const beat = setInterval(() => res.write(': hi\n\n'), 25_000)
-    req.on('close', () => { off(); clearInterval(beat) })
+    const untrack = who.phone ? track(who.phone, () => res.end()) : () => {}
+    res.on('close', () => { off(); untrack(); clearInterval(beat) })
     return
   }
   const handler = api[route]
   if (!handler) return send(res, 404, { error: { code: 'not_found', message: 'No such endpoint.' } })
   try {
     const body = req.method === 'GET' ? Object.fromEntries(url.searchParams) : await readJson(req)
-    send(res, 200, await handler(body))
+    send(res, 200, await handler(body, who))
   } catch (e) {
     const code = e instanceof RouterError ? e.code : e instanceof SyntaxError ? 'invalid' : 'internal'
     if (code === 'internal') console.error(`${req.method} ${url.pathname}:`, e)
@@ -89,13 +107,15 @@ const server = http.createServer(async (req, res) => {
       error: { code, message: code === 'internal' ? 'Something broke in Bawaba. The terminal has the details.' : (e as Error).message, ...(e instanceof RouterError ? { detail: e.detail } : {}) },
     })
   }
-})
+}
+const server = http.createServer(answer(false))
 
 if (import.meta.main) {
   prune()
   setInterval(prune, 86_400_000).unref()
   server.listen(PORT, '127.0.0.1', () => console.log(`Bawaba → http://localhost:${PORT}`))
   startNative(PORT + 1, `http://localhost:${PORT}`)
+  startPhone(answer(true))
   const last = savedRouters()[0]
   if (last) session.connectSaved(last.id).then(() => console.log(`Signed in to ${last.model}`), (e) => console.log(`Not signed in: ${e.message}`))
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { session.disconnect().finally(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref() })

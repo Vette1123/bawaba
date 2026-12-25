@@ -1,6 +1,6 @@
 import type * as z from 'zod/v4'
 import { say } from '../web/src/lib/say.ts'
-import { block, pause } from './access.ts'
+import { block, extraTime, kick, pause, setAllowance, setDoor, setPriority } from './access.ts'
 import { AI_TOOLS, type AiToolName } from './ai-tools.ts'
 import { apply, benchmarkDns, checkup, history, lastReport, undo } from './assistant.ts'
 import { call } from './calls.ts'
@@ -76,8 +76,11 @@ const run: { [N in AiToolName]: (a: Input<N>) => unknown } = {
     return call('setLan', { dnsAuto: false, dns: ips }, 'ai')
   },
   set_wifi: (a) => { const { id, ...patch } = a; return call('setWifi', { id, patch }, 'ai') },
-  set_device_internet: async (a) => { await (a.state === 'pause' ? pause(a.mac, a.minutes ?? 60) : block(a.mac, a.state === 'block')); return { ok: true } },
-  set_device_limit: (a) => call('setLimit', { mac: a.mac, ...(a.downMbps ? { downMbps: a.downMbps } : {}) }, 'ai'),
+  set_device_internet: async (a) => { await (a.state === 'pause' ? pause(a.mac, a.minutes ?? 60) : a.state === 'kick' ? kick(a.mac) : block(a.mac, a.state === 'block')); return { ok: true } },
+  set_device_limit: (a) => call('setLimit', { mac: a.mac, ...(a.downMbps ? { downMbps: a.downMbps } : {}), ...(a.upMbps ? { upMbps: a.upMbps } : {}) }, 'ai'),
+  set_device_time: async (a) => { if (a.minutesPerDay !== undefined) await setAllowance(a.mac, a.minutesPerDay); if (a.extraToday) extraTime(a.mac, a.extraToday); return { ok: true } },
+  prioritize_device: async (a) => { await setPriority(a.mac, a.othersMbps, a.minutes); return { ok: true } },
+  set_door: async (a) => { await setDoor(a.mode); return { ok: true } },
   change_setting: (a) => call(a.method, a.args, 'ai'),
   restart_router: () => call('reboot', {}, 'ai'),
   read_router_page: (a) => readPage(a.path),

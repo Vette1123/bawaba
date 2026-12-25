@@ -3,9 +3,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-const dir = process.env.BAWABA_DATA ?? join(homedir(), 'Library/Application Support/Bawaba')
-mkdirSync(dir, { recursive: true, mode: 0o700 })
-const file = join(dir, 'bawaba.db')
+export const dataDir = process.env.BAWABA_DATA ?? join(homedir(), 'Library/Application Support/Bawaba')
+mkdirSync(dataDir, { recursive: true, mode: 0o700 })
+const file = join(dataDir, 'bawaba.db')
 
 export const db = new DatabaseSync(file)
 chmodSync(file, 0o600)
@@ -30,6 +30,8 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
 `)
+
+if (!db.prepare("SELECT 1 FROM pragma_table_info('devices') WHERE name = 'grp'").get()) db.exec('ALTER TABLE devices ADD COLUMN grp TEXT')
 
 const KEEP_MS = 60 * 86_400_000
 export function prune(now = Date.now()) {

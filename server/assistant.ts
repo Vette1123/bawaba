@@ -2,7 +2,8 @@ import { call, type By } from './calls.ts'
 import { db, setting } from './db.ts'
 import { diagnose, healthScore, mayApply, type Action, type Autopilot, type Context, type DnsGoal, type Finding } from './diagnose.ts'
 import { RouterError, type LanSettings, type WifiNetwork } from './drivers/types.ts'
-import { emit, everyPoll, notify, session } from './session.ts'
+import { emit, everyPoll, session } from './session.ts'
+import { notify } from './notify.ts'
 import { benchmark, dnsWorks, isIntercepted, type DnsResult } from './tools/dns.ts'
 import { behindCgnat, findMtu, ping, publicIp, quickCheck, wifiScan, wifiSignal } from './tools/net.ts'
 import type { SpeedResult } from './tools/speed.ts'
@@ -134,7 +135,7 @@ export async function apply(key: string, by: By) {
   db.prepare('INSERT INTO actions (router, at, finding, by, data, undo, result) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(router.id, Date.now(), f.id, by, JSON.stringify(f.data), undo && result === 'applied' ? JSON.stringify(undo) : null, result)
   if (report) { report = { ...report, findings: report.findings.filter((x) => x.key !== key) }; report.score = healthScore(report.findings); emit('report', report) }
-  if (by === 'assistant') notify('Bawaba', result === 'applied' ? 'The assistant improved your network. Open Bawaba to see what changed.' : 'A change made things worse, so the assistant undid it.')
+  if (by === 'assistant') notify(result === 'applied' ? 'improved' : 'undone', {}, 'assistant')
   return { result }
 }
 
