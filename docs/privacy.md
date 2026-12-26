@@ -2,7 +2,7 @@
 
 Bawaba has no account, no ads and no tracking, and it has no server of its own. What it learns about your network stays on your phone.
 
-Last updated: 25 December 2026. This covers the Bawaba app for Android and the website bawaba.mohamedgado.com. The app is made by Mohamed Gado.
+Last updated: 27 December 2026. This covers the Bawaba app for Android and the website bawaba.mohamedgado.com. The app is made by Mohamed Gado.
 
 ## What stays on your phone
 
@@ -21,6 +21,7 @@ Bawaba checks your line by using it, so a few outside services see your public i
 - **DNS services**, such as Cloudflare, Google, Quad9 and AdGuard: when you compare DNS services or check a site, Bawaba asks each one for the address of well-known websites, or of the site you typed.
 - **Team Cymru**: to name your internet provider, Bawaba asks this public directory who owns the first three parts of your public address. The last part, which points at your home, is never sent.
 - **bawaba.mohamedgado.com**: if you installed Bawaba from this website, it checks once a day whether a new version is out. If you installed it from Google Play, it doesn't.
+- **Google Play**: when you open Bawaba, it asks the Play Store on your phone whether a new version is out. For that the Play Store uses details of your phone and the version of Bawaba on it, under [Google's privacy policy](https://policies.google.com/privacy).
 
 ## Permissions
 
