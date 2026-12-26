@@ -12,8 +12,8 @@ const access = await import('../server/access.ts')
 const { call } = await import('../server/calls.ts')
 const { db, setting } = await import('../server/db.ts')
 const { api } = await import('../server/api.ts')
-const { RouterError } = await import('../server/drivers/types.ts')
-const { findSelf, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session, wake, watchedBefore } = await import('../server/session.ts')
+const { ipMac, RouterError } = await import('../server/drivers/types.ts')
+const { cameBack, findSelf, isStale, pinFor, runJobs, sameRouter, savedRouters, selfMacs, session, wake, watchedBefore } = await import('../server/session.ts')
 const { autoSignIn } = await import('../server/autosign.ts')
 const { ownIps } = await import('../server/os.ts')
 const { dnsFilters } = await import('../server/assistant.ts')
@@ -502,4 +502,61 @@ test('the password joins the entry from before it, also on a phone that cannot r
   assert.equal(watchedBefore([home], '192.168.1.1', 'bb:2'), undefined)
   assert.equal(watchedBefore([home], '192.168.1.1', null), undefined)
   assert.equal(watchedBefore([home], '192.168.8.1', 'aa:1'), undefined)
+})
+
+const own = (mac: string, name: string, online: boolean) => ({ mac, ip: '192.168.1.60', port: 'SSID5', online, name })
+const joins = () => (db.prepare("SELECT data FROM events WHERE kind = 'device_joined'").all() as { data: string }[]).map((e) => JSON.parse(e.data).name)
+
+test('the whole list counts a phone once, and leaves out what only the router still remembers', async (t) => {
+  const { router, round } = await home(t)
+  router.devices.find((d) => d.mac === TV)!.online = true
+  const listed = () => session.snapshot!.devices.filter((d) => !d.stale).map((d) => d.mac)
+  router.devices.push(own('0A:00:00:00:00:01', 'moms-phone', true), own('0A:00:00:00:00:02', 'moms-phone', false), own('AA:BB:CC:00:00:07', 'guest', false), own('AA:BB:CC:00:00:08', 'console', false))
+  await round()
+  assert.ok(listed().includes('0A:00:00:00:00:01'))
+  for (const mac of ['0A:00:00:00:00:02', 'AA:BB:CC:00:00:07', 'AA:BB:CC:00:00:08']) assert.ok(!listed().includes(mac), mac)
+
+  // The phone comes back under another address: the old one leaves the list, and the count stays the same.
+  const before = listed().length
+  router.devices.find((d) => d.mac === '0A:00:00:00:00:01')!.online = false
+  router.devices.find((d) => d.mac === '0A:00:00:00:00:02')!.online = true
+  await new Promise((r) => setTimeout(r, 5))
+  await round()
+  assert.ok(!listed().includes('0A:00:00:00:00:01'))
+  assert.equal(listed().length, before)
+
+  // Whoever was home and left is still listed. So is one that never came, once the owner gave it a name or a rule.
+  router.devices.find((d) => d.mac === TV)!.online = false
+  await post('/device/rename', { mac: 'AA:BB:CC:00:00:08', name: 'Old console' })
+  await post('/device/block', { mac: 'AA:BB:CC:00:00:07', on: true })
+  await round()
+  for (const mac of [TV, 'AA:BB:CC:00:00:08', 'AA:BB:CC:00:00:07']) assert.ok(listed().includes(mac), mac)
+})
+
+test('nobody is new until the router has said who is who', async (t) => {
+  const { router, round } = await home(t)
+  db.exec("DELETE FROM devices; DELETE FROM events")
+  // Weeks of watching without a password on Android left nothing but IP addresses.
+  db.prepare('INSERT INTO devices (router, mac, first_seen, last_seen, seen_ack) VALUES (?, ?, 1, 1, 1)').run('r', ipMac('192.168.1.60'))
+  await round()
+  assert.deepEqual(joins(), [])
+  assert.ok(session.snapshot!.devices.every((d) => !d.isNew))
+  router.devices.push(...more('09'))
+  await round()
+  assert.deepEqual(joins(), ['d09'])
+  assert.deepEqual(session.snapshot!.devices.filter((d) => d.isNew).map((d) => d.hostname), ['d09'])
+})
+
+test('a phone the owner knows is not announced again when it makes up a new address', () => {
+  const d = (mac: string, hostname: string, seen_ack = 1) => ({ mac, hostname, seen_ack })
+  const old = d('0A:00:00:00:00:01', 'moms-phone'), back = d('0A:00:00:00:00:02', 'moms-phone')
+  assert.equal(cameBack(back, [old], new Set([back.mac])), true)
+  // Both at home: two phones. A name nobody confirmed, no name, and a real address do not count.
+  assert.equal(cameBack(back, [old], new Set([back.mac, old.mac])), false)
+  assert.equal(cameBack(back, [{ ...old, seen_ack: 0 }], new Set()), false)
+  assert.equal(cameBack(d('0A:00:00:00:00:02', ''), [d('0A:00:00:00:00:01', '')], new Set()), false)
+  assert.equal(cameBack(d('A8:00:00:00:00:02', 'moms-phone'), [old], new Set()), false)
+  // A real address never stands for another device with the same name.
+  const seen = (mac: string, lastSeen: number) => ({ mac, hostname: 'tv', online: false, lastSeen })
+  assert.equal(isStale(seen('A8:00:00:00:00:01', 5), [seen('A8:00:00:00:00:02', 9)]), false)
 })

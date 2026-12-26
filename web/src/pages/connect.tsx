@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { toast } from 'sonner'
 import { errorText, useAct } from '@/components/bits'
 import { Mark } from '@/components/mark'
-import { AskSupport, routerName, type Saved } from '@/components/routers'
+import { AskSupport, routerName, useWatching, type Saved } from '@/components/routers'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -358,6 +358,8 @@ export function Onboarding({ state }: { state: AppState }) {
   const caps = useLive('snapshot')?.capabilities ?? []
   const phone = useLive('phone')
   const ask = APP && phone?.alerts === false
+  // Android hides who is who, so a new device there shows only once the router tells.
+  const watching = useWatching() !== null && APP
   const [dnsFilters, setFilters] = useState(state.settings.dnsFilters)
   const [auto, setAuto] = useState(state.settings.autopilot)
   const start = useAct(async () => {
@@ -387,7 +389,7 @@ export function Onboarding({ state }: { state: AppState }) {
           </fieldset>
         )}
       </div>
-      {ask && <p className="mt-6 border-t pt-5 text-sm text-muted-foreground">{t('onboard.alerts')}</p>}
+      {ask && <p className="mt-6 border-t pt-5 text-sm text-muted-foreground">{t(watching ? 'onboard.alerts.watch' : 'onboard.alerts')}</p>}
       <Button size="lg" className="mt-7 h-11 w-full" disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending && <LoaderCircle className="animate-spin" />}{t('onboard.go')}</Button>
     </Portal>
   )

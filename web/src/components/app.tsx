@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Section, useAct } from './bits.tsx'
+import { useWatching } from './routers.tsx'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from '@/components/ui/field'
 import { Switch } from '@/components/ui/switch'
@@ -13,7 +14,7 @@ const Row = ({ title, hint, children }: { title: string; hint: string; children:
 /** Settings, in the Android app only: what keeps Bawaba working while it is closed. */
 export function ThisPhone({ settings }: { settings: AppState['settings'] }) {
   const { t } = useI18n()
-  const phone = useLive('phone'), fresh = useLive('fresh')
+  const phone = useLive('phone'), fresh = useLive('fresh'), watching = useWatching()
   const watch = useAct(async (on: boolean) => { await post('/settings', { watch: on }); await refresh('/state') })
   const alerts = useAct(async () => (await import('@/lib/phone')).allow('alerts'))
   const battery = useAct(async () => (await import('@/lib/phone')).settings('app'))
@@ -25,7 +26,7 @@ export function ThisPhone({ settings }: { settings: AppState['settings'] }) {
         {!phone.alerts && <Row title={t('here.alerts')} hint={t('here.alerts.hint')}><Button variant="secondary" disabled={alerts.isPending} onClick={() => alerts.mutate()}>{t('app.allow')}</Button></Row>}
         {!phone.battery && <Row title={t('here.battery')} hint={t('here.battery.hint')}><Button variant="secondary" onClick={() => battery.mutate()}>{t('here.battery.go')}</Button></Row>}
         <Field orientation="horizontal" className="py-3">
-          <FieldContent><FieldLabel htmlFor="wt">{t('here.watch')}</FieldLabel><FieldDescription>{t('here.watch.hint')}</FieldDescription></FieldContent>
+          <FieldContent><FieldLabel htmlFor="wt">{t('here.watch')}</FieldLabel><FieldDescription>{t(watching ? 'here.watch.outages' : 'here.watch.hint')}</FieldDescription></FieldContent>
           <Switch id="wt" checked={settings.watch} disabled={watch.isPending} onCheckedChange={(on) => watch.mutate(on)} />
         </Field>
       </div>

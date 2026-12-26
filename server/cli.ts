@@ -63,7 +63,7 @@ const commands: Record<string, [help: string, run: (...a: string[]) => Promise<u
     console.log(`Devices   ${s.devices.filter((d) => d.online).length} online`)
   }],
   devices: ['Everything on the network', async () => {
-    for (const d of (await snapshot()).devices.sort((a, b) => Number(b.online) - Number(a.online))) console.log(`${(d.name || 'Unnamed device').slice(0, 28).padEnd(29)} ${d.ip.padEnd(15)} ${d.mac}  ${d.band.padEnd(7)} ${d.blocked ? color(33, 'blocked') : d.online ? 'online' : color(2, 'offline')}`)
+    for (const d of (await snapshot()).devices.filter((d) => !d.stale).sort((a, b) => Number(b.online) - Number(a.online))) console.log(`${(d.name || 'Unnamed device').slice(0, 28).padEnd(29)} ${d.ip.padEnd(15)} ${d.mac}  ${d.band.padEnd(7)} ${d.blocked ? color(33, 'blocked') : d.online ? 'online' : color(2, 'offline')}`)
   }],
   check: ['Full checkup with recommendations', async () => checkup(await api<Report>('POST', '/assistant/check'))],
   apply: ['Apply one recommendation: apply <key>', async (key) => { const r = await api<{ result: string }>('POST', '/assistant/apply', { key }); console.log(say('en', r.result === 'applied' ? 'as.done' : 'as.rolledback')) }],

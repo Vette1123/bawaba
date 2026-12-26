@@ -128,8 +128,8 @@ export const api: Record<string, Handler> = {
   'GET /usage/devices': (a) => {
     const days = Math.min(Math.max(Number(a.days) || 7, 1), 60)
     return db.prepare(`SELECT u.mac, coalesce(d.name, nullif(d.hostname, ''), '') AS name, sum(u.rx) AS rx, sum(u.tx) AS tx, sum(u.online_sec) AS online_sec
-      FROM usage u LEFT JOIN devices d ON d.router = u.router AND d.mac = u.mac WHERE u.router = ? AND u.mac != '' AND u.hour >= ? GROUP BY u.mac ORDER BY rx + tx DESC, online_sec DESC LIMIT 100`)
-      .all(id(), Math.floor(Date.now() / 3_600_000) - days * 24)
+      FROM usage u LEFT JOIN devices d ON d.router = u.router AND d.mac = u.mac WHERE u.router = ? AND u.mac != '' AND (? = 'any' OR u.mac NOT LIKE '02:00:%') AND u.hour >= ? GROUP BY u.mac ORDER BY rx + tx DESC, online_sec DESC LIMIT 100`)
+      .all(id(), session.router!.family, Math.floor(Date.now() / 3_600_000) - days * 24)
   },
   'GET /health': (a) => healthHistory(Math.min(Math.max(Number(a.hours) || 24, 1), 720)),
   'GET /events': (a) => (db.prepare('SELECT * FROM events WHERE router IS ? ORDER BY id DESC LIMIT ?').all(session.router?.id ?? null, Math.min(Number(a.limit) || 300, 1000)) as { data: string }[]).map((e) => ({ ...e, data: JSON.parse(e.data) })),

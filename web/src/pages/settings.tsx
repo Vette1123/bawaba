@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { CopyButton, Page, Section, useAct } from '@/components/bits'
 import { ThisPhone } from '@/components/app'
 import { PairPhones, ThisApp } from '@/components/phone'
-import { RouterList } from '@/components/routers'
+import { RouterList, useWatching } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -38,6 +38,8 @@ export function Settings({ state, snapshot }: ViewProps) {
   const { t, lang, setLang } = useI18n()
   const { theme, setTheme } = useTheme()
   const s = state.settings
+  // Android hides who is who, so a new device there shows only once the router tells.
+  const watching = useWatching()
   const save = useAct(async (x: Record<string, unknown>) => { await post('/settings', x); await refresh('/state') })
   const lock = useAct(async (on: boolean) => { await post('/settings/app-lock', { on }); await refresh('/state') })
   const lockNow = useAct(async () => { await post('/lock'); await refresh('/state') })
@@ -68,7 +70,7 @@ export function Settings({ state, snapshot }: ViewProps) {
         <Section title={t('set.privacy')}>
           <div className="divide-y border-y">
             <Field orientation="horizontal" className="py-3">
-              <FieldContent><FieldLabel htmlFor="nt">{t('set.notify')}</FieldLabel></FieldContent>
+              <FieldContent><FieldLabel htmlFor="nt">{t('set.notify')}</FieldLabel>{APP && watching && <FieldDescription>{t(watching === 'unsupported' ? 'set.notify.unsupported' : 'set.notify.watch')}</FieldDescription>}</FieldContent>
               <Switch id="nt" checked={s.notifications} onCheckedChange={(notifications) => save.mutate({ notifications })} />
             </Field>
             {!AWAY && !APP && <Field orientation="horizontal" className="py-3">

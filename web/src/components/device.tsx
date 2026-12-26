@@ -243,7 +243,7 @@ function Detail({ device: d, snapshot }: { device: DeviceView; snapshot: Snapsho
     <>
       <SheetHeader className="border-b">
         <SheetTitle className="pe-8 break-words">{shown}</SheetTitle>
-        <SheetDescription>{d.online ? t('dev.filter.online') : t('dev.offline', { time: ago(d.lastSeen || d.firstSeen) })}</SheetDescription>
+        <SheetDescription>{d.online ? t('dev.filter.online') : d.lastSeen ? t('dev.offline', { time: ago(d.lastSeen) }) : t('dev.never')}</SheetDescription>
       </SheetHeader>
       <div className="flex flex-col gap-7 px-4 pt-2 pb-8">
         {!isMine(d) && <NeedsPassword what="dev" />}
@@ -290,7 +290,7 @@ function Detail({ device: d, snapshot }: { device: DeviceView; snapshot: Snapsho
           [t('dev.col.signal'), d.rssiDbm !== undefined && d.online ? <SignalBars rssi={d.rssiDbm} /> : null],
           [t('dev.rate'), d.linkMbps ? mbps(d.linkMbps * 1e6) : null],
           [t('dev.col.time'), d.online && d.connectedSec ? duration(d.connectedSec) : null],
-          [t('dev.seen'), date(d.firstSeen, { dateStyle: 'medium' })],
+          [t('dev.seen'), d.lastSeen ? date(d.firstSeen, { dateStyle: 'medium' }) : null],
         ]} />
         {d.randomMac && <p className="text-sm text-muted-foreground">{t('dev.random.hint')}</p>}
         {d.band === 'lan' && !d.online && <Button variant="outline" disabled={wake.isPending} onClick={() => wake.mutate()}>{t('dev.wake')}</Button>}

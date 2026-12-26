@@ -2,7 +2,7 @@ import { db, logEvent, setting } from './db.ts'
 import { createDriver, identify } from './drivers/registry.ts'
 import { RouterHttp } from './drivers/http.ts'
 import {
-  ipMac, isRandomMac, macLabel, OPTIONAL, RouterError, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
+  ipMac, isIpMac, isRandomMac, macLabel, OPTIONAL, RouterError, type Credentials, type Device, type Driver, type LineStats, type RouterInfo, type WanStatus,
 } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { forgetProvider } from './isp.ts'
@@ -10,7 +10,7 @@ import { hardwarePin, later, ownIps, ownName, PACE, realMacs, whenUnsure } from 
 import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 
 export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number; mac?: string | null }
-export interface DeviceView extends Device { name: string; isSelf: boolean; randomMac: boolean; isNew: boolean; pausedUntil: number | null; blockedBy: string[]; group: string | null; allowance: { minutes: number; used: number } | null; firstSeen: number; lastSeen: number; rxBps?: number; txBps?: number }
+export interface DeviceView extends Device { name: string; isSelf: boolean; randomMac: boolean; isNew: boolean; pausedUntil: number | null; blockedBy: string[]; group: string | null; allowance: { minutes: number; used: number } | null; firstSeen: number; /** 0: never online while Bawaba watched. */ lastSeen: number; /** Only the router still remembers this one. */ stale?: boolean; rxBps?: number; txBps?: number }
 export interface Snapshot {
   at: number
   router: { id: string; host: string; family: string; model: string; name: string | null }
@@ -34,6 +34,15 @@ export function findSelf(devices: Pick<Device, 'mac' | 'ip' | 'online'>[], macs:
   const byMac = devices.filter((d) => macs.has(d.mac))
   return new Set((byMac.length ? byMac : devices.filter((d) => d.online && ips.has(d.ip))).map((d) => d.mac))
 }
+type Named = { mac: string; hostname: string | null }
+/** Phones make up a new hardware address now and then, but keep their name. */
+const sameName = (a: Named, b: Named) => a.mac !== b.mac && !!a.hostname && a.hostname === b.hostname && isRandomMac(a.mac) && isRandomMac(b.mac)
+/** A phone the owner knows, back under a new address. When the old address is online as well, these are two phones with one name. */
+export const cameBack = (d: Named, known: (Named & { seen_ack: number })[], online: Set<string>) => known.some((k) => k.seen_ack && !online.has(k.mac) && sameName(k, d))
+/** What a router keeps in its list long after it left: addresses nobody used while Bawaba watched, and the old ones of a phone that came back under another. */
+export const isStale = (d: Named & { online: boolean; lastSeen: number }, all: (Named & { lastSeen: number })[]) =>
+  !d.online && (!d.lastSeen || all.some((x) => x.lastSeen > d.lastSeen && sameName(x, d)))
+
 /** MACs of this Mac, so the app can never cut off the machine it runs on. */
 export const selfMacs = (): Set<string> => new Set([...realMacs(), ...(session.snapshot?.devices.filter((d) => d.isSelf).map((d) => d.mac) ?? [])])
 
@@ -291,12 +300,15 @@ class Session {
     const delta = (cur?: number, old?: number) => (cur === undefined || old === undefined ? 0 : cur >= old ? cur - old : cur)
     const addUsage = db.prepare(`INSERT INTO usage (router, mac, hour, rx, tx, online_sec) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (router, mac, hour) DO UPDATE SET rx = rx + excluded.rx, tx = tx + excluded.tx, online_sec = online_sec + excluded.online_sec`)
-    const known = new Map((db.prepare('SELECT * FROM devices WHERE router = ?').all(router.id) as unknown as { mac: string; name: string | null; grp: string | null; first_seen: number; last_seen: number; seen_ack: number }[]).map((d) => [d.mac, d]))
+    const known = new Map((db.prepare('SELECT * FROM devices WHERE router = ?').all(router.id) as unknown as { mac: string; hostname: string | null; name: string | null; grp: string | null; first_seen: number; last_seen: number; seen_ack: number }[]).map((d) => [d.mac, d]))
     const blocks = Map.groupBy(db.prepare('SELECT mac, reason, until FROM blocks WHERE router = ?').all(router.id) as unknown as { mac: string; reason: string; until: number | null }[], (b) => b.mac)
     const day = new Date(now); day.setHours(0, 0, 0, 0)
     const allowed = new Map((db.prepare(`SELECT a.mac, a.minutes + iif(a.extra_day = ?, a.extra, 0) AS minutes, (SELECT coalesce(sum(online_sec), 0) FROM usage u WHERE u.router = a.router AND u.mac = a.mac AND u.hour >= ?) / 60 AS used FROM allowances a WHERE a.router = ?`)
       .all(`${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`, Math.floor(day.getTime() / 3_600_000), router.id) as unknown as { mac: string; minutes: number; used: number }[]).map((a) => [a.mac, { minutes: a.minutes, used: a.used }]))
-    const firstScan = known.size === 0
+    // Watching without a password on Android knows IP addresses only, so nobody can be called new until the router says who is who.
+    const firstScan = ![...known.keys()].some((mac) => !isIpMac(mac))
+    const online = new Set(raw.filter((d) => d.online).map((d) => d.mac))
+    const planned = new Set((db.prepare('SELECT mac FROM schedules WHERE router = ?').all(router.id) as { mac: string }[]).map((s) => s.mac))
     const self = findSelf(raw, realMacs(), ownIps())
     const upsert = db.prepare(`INSERT INTO devices (router, mac, hostname, ip, band, first_seen, last_seen, seen_ack) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (router, mac) DO UPDATE SET hostname = coalesce(nullif(excluded.hostname, ''), hostname), ip = coalesce(nullif(excluded.ip, ''), ip), band = excluded.band, last_seen = excluded.last_seen`)
@@ -305,22 +317,28 @@ class Session {
     snap.devices = raw.map((d) => {
       const k = known.get(d.mac)
       const isSelf = self.has(d.mac)
-      if (d.online || !k) upsert.run(router.id, d.mac, d.hostname, d.ip, d.band, now, d.online ? now : 0, firstScan || isSelf ? 1 : 0)
-      if (!k && !firstScan && d.online && !isSelf) {
+      const expected = firstScan || isSelf || isIpMac(d.mac)
+      if (d.online || !k) upsert.run(router.id, d.mac, d.hostname, d.ip, d.band, now, d.online ? now : 0, expected ? 1 : 0)
+      if (!k && !expected && d.online) {
         logEvent(router.id, 'device_joined', { mac: d.mac, name: d.hostname })
-        if (snap.door === 'open') notify('joined', { name: d.hostname || macLabel(d.mac) }, 'devices')
+        if (snap.door === 'open' && !cameBack(d, [...known.values()], online)) notify('joined', { name: d.hostname || macLabel(d.mac) }, 'devices')
       }
       const old = last?.dev.get(d.mac)
       const rx = delta(d.rxBytes, old?.rx), tx = delta(d.txBytes, old?.tx)
       if (d.online && secs) addUsage.run(router.id, d.mac, hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
       return {
         ...d, isSelf, randomMac: isRandomMac(d.mac) && d.mac !== ipMac(d.ip), name: k?.name || d.hostname || (isSelf ? ownName() : ''),
-        isNew: !isSelf && !firstScan && !(k?.seen_ack ?? 0), pausedUntil: blocks.get(d.mac)?.find((b) => b.reason === 'pause')?.until ?? null,
+        isNew: !expected && !(k?.seen_ack ?? 0), pausedUntil: blocks.get(d.mac)?.find((b) => b.reason === 'pause')?.until ?? null,
         blockedBy: blocks.get(d.mac)?.map((b) => b.reason) ?? [], group: k?.grp ?? null, allowance: allowed.get(d.mac) ?? null,
         firstSeen: k?.first_seen ?? now, lastSeen: d.online ? now : k?.last_seen ?? 0,
         ...(secs && d.rxBytes !== undefined ? { rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs } : {}),
       }
     })
+    // Whatever the owner gave a name, a rule or a limit stays in sight, so it can be taken away again.
+    for (const d of snap.devices) {
+      const kept = known.get(d.mac)?.name || d.isSelf || d.blocked || d.blockedBy.length || d.group || d.allowance || d.limitDownMbps || d.limitUpMbps || planned.has(d.mac)
+      if (!kept && isStale(d, snap.devices)) d.stale = true
+    }
     if (snap.wan?.rxBytes !== undefined && last && secs) {
       const rx = delta(snap.wan.rxBytes, last.rx), tx = delta(snap.wan.txBytes, last.tx)
       addUsage.run(router.id, '', hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))

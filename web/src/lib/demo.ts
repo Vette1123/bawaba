@@ -29,6 +29,8 @@ const HOME: Seed[] = [
   ['Printer', 'EPSON-L3250', '2.4', -66, 2100],
   ['Work laptop', 'thinkpad-x1', '5', undefined, 0, { online: false, lastSeen: start - 9 * HOUR }],
   ['Old phone', 'redmi-9', '2.4', undefined, 0, { online: false, blocked: true, blockedBy: ['manual'], lastSeen: start - 6 * DAY }],
+  ['', 'iPhone', '5', undefined, 0, { online: false, randomMac: true, stale: true, lastSeen: 0 }],
+  ['', 'Galaxy-A32', '2.4', undefined, 0, { online: false, randomMac: true, stale: true, lastSeen: 0 }],
 ]
 const UGLY: Seed[] = [
   ['Mohamed-Abdelrahman-Elsayed-Family-Living-Room-Smart-Television-4K-HDR-2026-Edition', 'x', '5', -30, 999_999, { isSelf: true }],
@@ -39,6 +41,7 @@ const UGLY: Seed[] = [
   ['👨‍👩‍👧‍👦🏠📺', 'emoji', 'lan', undefined, 4, { isNew: true, blocked: true, blockedBy: ['door'] }],
   ['<script>alert(1)</script>', '"><img src=x>', '5', -70, 3, { blocked: true, blockedBy: ['everyone', 'manual'] }],
   ...Array.from({ length: 48 }, (_, i): Seed => [`Device ${i + 1}`, `host-${i}`, i % 2 ? '5' : '2.4', -45 - i, i * 37, { isNew: i % 9 === 0 }]),
+  ...Array.from({ length: 200 }, (_, i): Seed => ['', `Galaxy-A36-5G-of-the-whole-family-${i + 1}`, '5', undefined, 0, { online: false, randomMac: true, stale: true, lastSeen: 0 }]),
 ]
 let devices: DeviceView[] = (WORST ? UGLY : HOME).map(([name, hostname, band, rssiDbm, mins, extra], i) => ({
   mac: mac(i + 16, extra?.randomMac), ip: `192.168.1.${i + 2}`, hostname, name: name || hostname, band, online: true, blocked: false, rssiDbm, linkMbps: band === 'lan' ? 1000 : band === '5' ? 780 : 144,
