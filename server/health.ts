@@ -8,13 +8,21 @@ let next = 0, pruned = 0
 let misses = { router: null as string | null, n: 0 }
 const lastOutage = (router: string | null) => db.prepare("SELECT at, kind FROM events WHERE router IS ? AND kind IN ('internet_down', 'internet_up') ORDER BY id DESC LIMIT 1").get(router) as { at: number; kind: string } | undefined
 
+/** A line can stall for two or three seconds, which is no outage. A reading stands on screen for a minute, so silence is asked again. */
+export async function lineNow(ask = () => ping('1.1.1.1', 3), waitMs = 3000) {
+  const first = await ask()
+  if (first.lossPct < 100) return first
+  await new Promise((r) => setTimeout(r, waitMs))
+  return ask()
+}
+
 everyPoll(async () => {
   if (Date.now() < next) return
   next = Date.now() + 55_000
   if (Date.now() - pruned > 86_400_000) { prune(); pruned = Date.now() } // Bawaba stays open for months
   const id = session.router?.id ?? null, host = session.router?.host ?? (await gatewayIp())
   if (!host) return
-  const [gw, net] = await Promise.all([ping(host, 3), ping('1.1.1.1', 3)])
+  const [gw, net] = await Promise.all([ping(host, 3), lineNow()])
   if (gw.lossPct === 100) return // this Mac is off the network; that says nothing about the line
   if ((session.router?.id ?? null) !== id) return // another router was chosen meanwhile
   sample(id, { gw: gw.avgMs, net: net.avgMs, loss: net.lossPct })
