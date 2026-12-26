@@ -6,6 +6,7 @@ import { after, beforeEach, test } from 'node:test'
 import { RouterHttp } from '../server/drivers/http.ts'
 import { tenda } from '../server/drivers/tenda.ts'
 import type { RouterError } from '../server/drivers/types.ts'
+import { comesBack } from './comes-back.ts'
 
 const md5 = (s: string) => createHash('md5').update(s).digest('hex')
 const CREDS = { username: 'admin', password: 'right-pass' }
@@ -162,4 +163,8 @@ test('a range outside the network is refused', async () => {
   const d = await signedIn()
   await assert.rejects(d.setLan!({ rangeStart: '10.0.0.5' }), code('invalid'))
   assert.equal(lan.startIp, '192.168.0.100')
+})
+
+test('a router that was away or restarted is signed in to again', async () => {
+  await comesBack(await signedIn(), [{ status: 302 }])
 })

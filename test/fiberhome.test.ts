@@ -5,6 +5,7 @@ import { createCipheriv, createDecipheriv } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import { fiberhome } from '../server/drivers/fiberhome.ts'
 import { RouterHttp } from '../server/drivers/http.ts'
+import { comesBack } from './comes-back.ts'
 
 const ACS = 'abcdef0123456789ABCDEFghijklm' // chars 6..-7 are the 16-byte key
 const KEY = ACS.substring(6).slice(0, -7)
@@ -70,4 +71,10 @@ test('setWifi that does not stick is rejected', async (t) => {
   const { driver } = await fake(t, { ignoreWrites: true })
   await driver.login(creds)
   await assert.rejects(driver.setWifi!('2.4:1', { ssid: 'new' }), { code: 'rejected' })
+})
+
+test('a router that was away or restarted is signed in to again', async (t) => {
+  const { driver } = await fake(t)
+  await driver.login(creds)
+  await comesBack(driver, [{ text: '{"session_valid":0}' }, { text: '{"session_valid":0}' }])
 })

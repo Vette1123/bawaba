@@ -5,6 +5,7 @@ import { createCipheriv, createDecipheriv, generateKeyPairSync, privateDecrypt, 
 import type { AddressInfo } from 'node:net'
 import { tplink } from '../server/drivers/tplink.ts'
 import { RouterHttp } from '../server/drivers/http.ts'
+import { comesBack } from './comes-back.ts'
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 512 })
 const jwk = pair.publicKey.export({ format: 'jwk' })
@@ -195,4 +196,10 @@ test('detect', async () => {
   assert.equal(await page('TD-W9960 cgi/getGDPRParm'), 'TD-W9960')
   assert.equal(await page('<title>Archer C50</title> cgi/getParm'), null)
   assert.equal(await page('<title>Archer C6</title> /cgi-bin/luci'), null)
+})
+
+test('a router that was away or restarted is signed in to again', async (t) => {
+  const { driver } = await fake(t)
+  await driver.login(creds)
+  await comesBack(driver, [{ status: 403 }])
 })

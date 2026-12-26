@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv } from 'node:crypto'
+import { SignInAgain } from './again.ts'
 import type { Family } from './registry.ts'
 import type { RouterHttp } from './http.ts'
 import {
@@ -56,6 +57,7 @@ export class Fiberhome implements Driver {
   readonly family = 'fiberhome'
   http: RouterHttp
   #creds: Credentials | null = null
+  #again = new SignInAgain()
 
   constructor(http: RouterHttp) {
     this.http = http
@@ -112,7 +114,7 @@ export class Fiberhome implements Driver {
     let r = await this.#get(method)
     // Some methods answer session_valid 0 because of the account's role, so check before signing in again.
     if (num(r?.session_valid) === 0 && !(await this.#signedIn())) {
-      await this.login(this.#creds)
+      await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
       r = await this.#get(method)
     }
     if (!r || num(r.session_valid) === 0) throw new RouterError('unsupported', `The router does not answer ${method}.`)
@@ -233,7 +235,6 @@ export class Fiberhome implements Driver {
       throw e
     }
     if (!r || num(r.session_valid) === 0 || str(r.success) === 'false') throw new RouterError('rejected', 'The router refused to restart.')
-    this.#creds = null
   }
 
   native() {

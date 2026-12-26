@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { SignInAgain } from './again.ts'
 import type { Family } from './registry.ts'
 import type { RouterHttp } from './http.ts'
 import {
@@ -29,6 +30,7 @@ export class Dlink implements Driver {
   readonly family = 'dlink'
   http: RouterHttp
   #creds: Credentials | null = null
+  #again = new SignInAgain()
   #key = ''
 
   constructor(http: RouterHttp) {
@@ -87,7 +89,7 @@ export class Dlink implements Driver {
       const expired = r.status === 401 || r.status === 403 || (!result && !change) || /UNAUTH/i.test(result)
       if (!expired) throw new RouterError('rejected', 'The router refused the request.', { result })
       if (again) throw new RouterError('expired', 'The router ended the session.')
-      await this.login({ ...this.#creds, known: true })
+      await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
     }
   }
 
@@ -191,7 +193,6 @@ export class Dlink implements Driver {
 
   async reboot() {
     await this.#call('Reboot')
-    this.#creds = null
   }
 }
 

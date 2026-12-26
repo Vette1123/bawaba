@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { SignInAgain } from './again.ts'
 import type { Family } from './registry.ts'
 import type { RouterHttp } from './http.ts'
 import {
@@ -28,6 +29,7 @@ export class Tenda implements Driver {
   readonly family = 'tenda'
   http: RouterHttp
   #creds: Credentials | null = null
+  #again = new SignInAgain()
 
   constructor(http: RouterHttp) {
     this.http = http
@@ -80,7 +82,7 @@ export class Tenda implements Driver {
       }
       if (out !== null) return out
       if (again) throw new RouterError('expired', 'The router ended the session.')
-      await this.login({ ...this.#creds, known: true })
+      await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
     }
   }
 
@@ -304,7 +306,6 @@ export class Tenda implements Driver {
 
   async reboot() {
     await this.#call('goform/SysToolReboot', '')
-    this.#creds = null
   }
 }
 

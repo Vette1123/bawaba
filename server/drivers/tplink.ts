@@ -1,4 +1,5 @@
 import { constants, createCipheriv, createDecipheriv, createHash, createPublicKey, publicEncrypt, randomInt, type KeyObject } from 'node:crypto'
+import { SignInAgain } from './again.ts'
 import type { Family } from './registry.ts'
 import type { RouterHttp } from './http.ts'
 import {
@@ -56,6 +57,7 @@ export class TpLink implements Driver {
   readonly family = 'tplink'
   http: RouterHttp
   #creds: Credentials | null = null
+  #again = new SignInAgain()
   #session: { key: string; iv: string; hash: string; rsa: KeyObject; seq: number; token?: string; plain?: boolean } | null = null
 
   constructor(http: RouterHttp) {
@@ -143,7 +145,7 @@ export class TpLink implements Driver {
   async logout() {
     if (!this.#creds) return
     this.#creds = null
-    await this.#send(this.#encode([{ type: CGI, oid: '/cgi/logout' }]), false)
+    if (this.#session) await this.#send(this.#encode([{ type: CGI, oid: '/cgi/logout' }]), false)
     this.#session = null
     this.http.cookies.clear()
   }
@@ -151,6 +153,7 @@ export class TpLink implements Driver {
   /** Signs in again once if the router dropped the session, never retrying a refused password. */
   async #acts(acts: Act[]): Promise<Item[][]> {
     if (!this.#creds) throw new RouterError('expired', 'Not signed in to the router.')
+    if (!this.#session) await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
     const data = this.#encode(acts)
     let r = await this.#send(data, false)
     // A change may have landed before the failure, so only reads (and reboot, as before) are sent again.
@@ -159,7 +162,7 @@ export class TpLink implements Driver {
     for (let i = 0; !write && i < 2 && (r.status === 500 || r.status === 406); i++) r = await this.#send(data, false)
     if (write && r.garbled) throw new RouterError('expired', 'The router ended the session before it confirmed the change.')
     if (r.status === 401 || r.status === 403) {
-      await this.login(this.#creds)
+      await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
       r = await this.#send(data, false)
       if (r.status === 401 || r.status === 403) throw new RouterError('expired', 'The router refused the request.')
     }
@@ -427,7 +430,6 @@ export class TpLink implements Driver {
   async reboot() {
     await this.#acts([{ type: OP, oid: 'ACT_REBOOT' }])
       .catch((e: RouterError) => { if (e.code !== 'unreachable') throw e }) // it can hang up while restarting
-    this.#creds = null
   }
 
   native() {
