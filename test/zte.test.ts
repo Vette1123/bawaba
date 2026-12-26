@@ -219,6 +219,35 @@ test('H168N: signing out frees the seat, and an ended session is left alone', as
   assert.equal(s.logoffs, 1)
 })
 
+test('H168N: closed without signing out, Bawaba comes back to its own seat', async (t) => {
+  const { s, open } = await h168n(t)
+  const before = open()
+  await before.login(creds)
+  const saved = { ...creds, session: before.session!() }
+  const typed = open()
+  await assert.rejects(typed.login(saved), { code: 'session_busy' }, 'a password that was typed is checked by the router')
+  const after = open()
+  await after.login({ ...saved, known: true })
+  assert.equal((await after.devices()).length, 1)
+  assert.equal(s.logins, 2, 'the password was not needed again')
+  // The router let go of that session meanwhile: a new one, and the old one is not tried again.
+  s.seat = ''
+  const later = open()
+  await later.login({ ...saved, known: true })
+  assert.equal((await later.devices()).length, 1)
+  assert.equal(s.logins, 3)
+  assert.notEqual(later.session!(), saved.session)
+})
+
+test('H168N: someone else in the seat is left alone, also by a session from before', async (t) => {
+  const { s, open } = await h168n(t)
+  const before = open()
+  await before.login(creds)
+  s.seat = 'someone'
+  await assert.rejects(open().login({ ...creds, session: before.session!(), known: true }), { code: 'session_busy' })
+  assert.equal(s.seat, 'someone')
+})
+
 test('an older model gets no token its form does not ask for', async (t) => {
   const { s, driver } = await h168n(t)
   s.old = true

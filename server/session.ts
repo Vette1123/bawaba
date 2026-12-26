@@ -98,6 +98,7 @@ class Session {
   router: SavedRouter | null = null
   /** The network this sign-in was made on, null when it did not say. Undefined before the first sign-in. */
   #place?: string | null
+  #kept?: string
   snapshot: Snapshot | null = null
   /** When the last good reading began, on a clock that never jumps. */
   readAt = 0
@@ -223,8 +224,9 @@ class Session {
     // The first reading can take seconds. Until then the screens show the last one, with its time. Nothing here acts on it.
     const last = setting.get<Snapshot | null>(`last:${id}`, null)
     if (last && Date.now() - last.at < 86_400_000) emit('snapshot', { ...last, capabilities: this.capabilities, router: { ...last.router, name: this.router.name } })
+    await this.#keepSession()
     await this.poll()
-    if (creds && remember) await saveLogin(id, creds)
+    if (creds && remember) await saveLogin(id, { ...creds, session: driver.session?.() })
     // A new password that is not saved says nothing about the refused one that is.
     if (creds && (remember || creds.known)) setting.set(`refused:${id}`, false)
     return this.snapshot
@@ -315,6 +317,18 @@ class Session {
     if (!snap.error) this.readAt = began
     if (!snap.error && slow) setting.set(`last:${router.id}`, snap)
     emit('snapshot', snap)
+    if (!snap.error) await this.#keepSession()
+  }
+
+  /** With the saved password, so that Bawaba can come back to it. Without one there is nothing to come back with. */
+  async #keepSession() {
+    const now = this.driver?.session?.(), id = this.router?.id
+    if (!now || !id || now === this.#kept) return
+    this.#kept = now
+    try {
+      const login = await loadLogin(id)
+      if (login && login.username === this.router?.username && login.session !== now) await saveLogin(id, { ...login, session: now })
+    } catch { /* only the next start is slower for it */ }
   }
 
   #record(router: SavedRouter, snap: Snapshot, raw: Device[]) {

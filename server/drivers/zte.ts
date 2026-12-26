@@ -88,8 +88,21 @@ export class Zte implements Driver {
 
   // ---- session
 
-  async login(c: Credentials) {
+  /** Only on the "lp" interface. The other one also needs a token that comes with the sign-in. */
+  session() {
+    return this.#creds && !this.#tag ? JSON.stringify([...this.http.cookies]) : undefined
+  }
+
+  /** The devices page opens only in a session, so this is still ours when it does. */
+  async #back(session: string) {
+    this.#tag = false
+    this.http.cookies = new Map(JSON.parse(session))
+    return !this.#shut(await this.#get(this.#path('Localnet_LocalnetStatusAd')))
+  }
+
+  async login({ session, ...c }: Credentials) {
     this.#creds = null
+    if (c.known && session && await this.#back(session)) return void (this.#creds = c)
     this.http.cookies.clear()
     this.http.cookies.set('_TESTCOOKIESUPPORT', '1')
     const landing = (await this.http.request('/')).text
