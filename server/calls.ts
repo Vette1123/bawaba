@@ -109,7 +109,7 @@ export async function call(method: string, args: Args = {}, by: By = 'user'): Pr
   const network = method === 'setWifi' ? (await session.turn(() => driver.wifi!()).catch(() => [])).find((n) => n.id === args.id)?.ssid : undefined
   const device = method === 'setLimit' ? session.snapshot?.devices.find((d) => d.mac === normMac(String(args.mac)))?.name : undefined
   const out = await session.turn(() => run(driver, args))
-  if (method === 'changePassword') await keepLogin(router.id, String(args.newPassword).trim())
+  if (method === 'changePassword') await session.turn(() => keepLogin(router.id, String(args.newPassword).trim()), false) // a reading saves its session there too
   if (!READS.has(method)) {
     logEvent(router.id, method, { ...optional({ name: network ?? device }, 'name', String), ...Object.fromEntries(Object.entries({ ...args, ...(args.patch as Args) }).filter(([k]) => !/password|patch|username/i.test(k))), by })
     wake()

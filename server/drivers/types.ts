@@ -2,8 +2,11 @@
 
 export type Band = '2.4' | '5' | 'lan' | 'unknown'
 
-/** `known`: the router accepted this login before, so a refusal it does not count means it is busy, not that the password is wrong. */
-export interface Credentials { username: string; password: string; known?: boolean }
+/**
+ * `known`: the router accepted this login before, so a refusal it does not count means it is busy, not that the password is wrong.
+ * `session`: what Driver.session() gave last, to come back to.
+ */
+export interface Credentials { username: string; password: string; known?: boolean; session?: string }
 
 export interface RouterInfo {
   model: string
@@ -151,6 +154,8 @@ export interface Driver {
   readonly family: string
   login(c: Credentials): Promise<void>
   logout(): Promise<void>
+  /** The open session, for a router with one seat: closed without signing out, Bawaba would find its own old session in it. */
+  session?(): string | undefined
   info(): Promise<RouterInfo>
   devices(): Promise<Device[]>
   line?(): Promise<LineStats>
