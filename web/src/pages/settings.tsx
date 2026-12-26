@@ -1,10 +1,10 @@
-import { Plus } from 'lucide-react'
+import { LoaderCircle, Plus } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 import { CopyButton, Page, Section, useAct } from '@/components/bits'
 import { ThisPhone } from '@/components/app'
 import { PairPhones, ThisApp } from '@/components/phone'
-import { RouterList } from '@/components/routers'
+import { isWatched, RouterList, useWatching } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -13,7 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { APP, get, post, refresh, SITE } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
-import { go } from '@/lib/route'
+import { openDetail } from '@/lib/route'
 import type { Lang } from '@/lib/say'
 
 function Snippet({ label, code }: { label: string; code: string }) {
@@ -38,6 +38,8 @@ export function Settings({ state, snapshot }: ViewProps) {
   const { t, lang, setLang } = useI18n()
   const { theme, setTheme } = useTheme()
   const s = state.settings
+  // Android hides who is who, so a new device there shows only once the router tells.
+  const watching = useWatching()
   const save = useAct(async (x: Record<string, unknown>) => { await post('/settings', x); await refresh('/state') })
   const lock = useAct(async (on: boolean) => { await post('/settings/app-lock', { on }); await refresh('/state') })
   const lockNow = useAct(async () => { await post('/lock'); await refresh('/state') })
@@ -68,7 +70,7 @@ export function Settings({ state, snapshot }: ViewProps) {
         <Section title={t('set.privacy')}>
           <div className="divide-y border-y">
             <Field orientation="horizontal" className="py-3">
-              <FieldContent><FieldLabel htmlFor="nt">{t('set.notify')}</FieldLabel></FieldContent>
+              <FieldContent><FieldLabel htmlFor="nt">{t('set.notify')}</FieldLabel>{APP && watching && <FieldDescription>{t(watching === 'unsupported' ? 'set.notify.unsupported' : 'set.notify.watch')}</FieldDescription>}</FieldContent>
               <Switch id="nt" checked={s.notifications} onCheckedChange={(notifications) => save.mutate({ notifications })} />
             </Field>
             {!AWAY && !APP && <Field orientation="horizontal" className="py-3">
@@ -102,7 +104,7 @@ export function Settings({ state, snapshot }: ViewProps) {
           </div>
         </Section>
 
-        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => go('connect')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t(state.routers.find((r) => r.id === state.active)?.family === 'any' ? 'set.unwatch' : 'set.signout')}</Button></>}>
+        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => openDetail('connect', 'new')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" disabled={signOut.isPending} onClick={() => signOut.mutate()}>{signOut.isPending && <LoaderCircle className="animate-spin" aria-hidden />}{t(state.routers.some((r) => r.id === state.active && isWatched(r)) ? 'set.unwatch' : 'set.signout')}</Button></>}>
           <RouterList state={state} lost={!!snapshot?.error} />
         </Section>
       </div>

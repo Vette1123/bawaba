@@ -33,6 +33,19 @@ export function useAct<A = void, R = unknown>(fn: (a: A) => Promise<R>, done?: s
   })
 }
 
+/** A quiet button has no edge of its own, so its words line up with the column instead of its padding. */
+const ACTIONS = 'flex flex-wrap items-center gap-2 [&>[data-variant=ghost]:only-child]:-mx-2.5 [&>[data-variant=ghost]:last-child]:-me-2.5'
+
+/** Something that waits for the owner: what it is, why, and the button for it. */
+export function Notice({ title, children, action, className }: { title?: string; children: ReactNode; action: ReactNode; className?: string }) {
+  return (
+    <div role="status" className={cn('flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg border border-brass/50 bg-brass-soft px-4 py-3', className)}>
+      <div className="min-w-0 max-w-[62ch] flex-1 basis-56">{title && <p className="font-medium">{title}</p>}<div className={cn('[overflow-wrap:anywhere]', title && 'mt-0.5 text-sm text-muted-foreground')}>{children}</div></div>
+      {action}
+    </div>
+  )
+}
+
 export function Page({ title, intro, actions, children }: { title: string; intro?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-8">
@@ -42,7 +55,7 @@ export function Page({ title, intro, actions, children }: { title: string; intro
             <h1>{title}</h1>
             {intro && <p className="mt-1.5 text-muted-foreground">{intro}</p>}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className={ACTIONS}>{actions}</div>}
         </header>
         <div className="inlay" />
       </div>
@@ -55,9 +68,9 @@ export function Section({ title, hint, actions, children, className }: { title: 
   return (
     <section className={cn('flex min-w-0 flex-col gap-3', className)}>
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <h2 className="min-w-0">{title}</h2>
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className={ACTIONS}>{actions}</div>}
         </div>
         {hint && <p className="mt-1 max-w-[62ch] text-sm text-muted-foreground">{hint}</p>}
       </div>

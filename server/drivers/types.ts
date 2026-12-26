@@ -220,6 +220,8 @@ export function normMac(raw: string): string {
 /** Phones hide behind random MACs: second hex digit is 2, 6, A or E. */
 /** Stands in for a hardware address where only the IP address is known, as in the Android app without a sign-in. */
 export const ipMac = (ip: string) => `02:00:${ip.split('.').map((n) => Number(n).toString(16).padStart(2, '0')).join(':')}`.toUpperCase()
+/** The other way round: this device is known by its IP address only, and the router can give that one to somebody else tomorrow. */
+export const isIpMac = (mac: string) => mac.startsWith('02:00:')
 /** What to call a device that has no name: its hardware address, or the IP address that stands in for it. */
-export const macLabel = (mac: string) => (mac.startsWith('02:00:') ? mac.split(':').slice(2).map((x) => parseInt(x, 16)).join('.') : mac)
+export const macLabel = (mac: string) => (isIpMac(mac) ? mac.split(':').slice(2).map((x) => parseInt(x, 16)).join('.') : mac)
 export const isRandomMac = (mac: string) => /^.[26AE]/i.test(mac)

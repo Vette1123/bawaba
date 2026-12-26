@@ -25,6 +25,7 @@ test('bars grade response time and loss', () => {
   assert.equal(bar(30), 'good')
   assert.equal(bar(180), 'slow')
   assert.equal(bar(null, 100), 'outage')
+  assert.equal(bar(199, 67), 'slow', 'it answered, so the bar agrees with “No outages”')
 })
 
 test('lineState', () => {

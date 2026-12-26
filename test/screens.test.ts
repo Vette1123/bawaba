@@ -6,8 +6,8 @@ import { createElement as h, type ComponentType, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 
-// The real screens, drawn to text without a browser.
-Object.assign(globalThis, { location: new URL('http://localhost/'), localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
+// The real screens, drawn to text without a browser. In English, whatever language this computer is in.
+Object.assign(globalThis, { location: new URL('http://localhost/'), localStorage: { getItem: (k: string) => (k === 'lang' ? 'en' : null), setItem() {} }, matchMedia: () => ({ matches: false, addEventListener() {} }) })
 const serve = (define = {}) => createServer({ define, configFile: join(import.meta.dirname, '../vite.config.ts'), server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom', logLevel: 'error', optimizeDeps: { noDiscovery: true } })
 const vite = await serve()
 after(() => vite.close())
@@ -30,6 +30,13 @@ test('a router watched without a password never says "Signed in"', async () => {
   assert.match(list('any'), /In use/)
 })
 
+test('a saved router that is only watched keeps a way to sign in from the list', async () => {
+  const { RouterList } = await load('components/routers.tsx')
+  const list = (over: object) => draw(h(RouterList, { lost: false, state: { active: 'r', routers: [{ id: 'r', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, here: true, watching: true, saved: true, refused: false, last_used: Date.now(), ...over }] } }))
+  for (const over of [{}, { refused: true }, { saved: false }]) assert.equal(list(over).match(/Sign in</g)?.length, 1, JSON.stringify(over))
+  assert.doesNotMatch(list({ watching: false }), /Sign in</)
+})
+
 test('the settings page links to the privacy policy', async () => {
   const { Policy } = await load('pages/settings.tsx')
   assert.match(draw(h(Policy)), /href="https:\/\/bawaba\.mohamedgado\.com\/privacy\/"[^>]*>Privacy policy</)
@@ -50,11 +57,52 @@ test('the event log names the device and the network, also in lines from before 
 
 test('the form for another router is in the address, so the back button can close it', async () => {
   const { Connect } = await load('pages/connect.tsx')
-  const state = { active: null, gateway: '192.168.1.1', auto: null, settings: {}, routers: [{ id: 'r', host: '192.168.1.1', family: 'zte', model: 'H188A', name: null, username: 'admin', here: true, saved: true, last_used: Date.now() }] }
+  const state = { active: null as string | null, gateway: '192.168.8.1', auto: null, settings: {}, routers: [{ id: 'r', host: '192.168.1.1', family: 'zte', model: 'H188A', name: null, username: 'admin', here: true, saved: true, last_used: Date.now() }] }
   const at = (hash: string) => { location.hash = hash; return draw(h(Connect, { state })) }
   assert.doesNotMatch(at('#/home'), /id="pw"/)
   assert.match(at('#/connect/new'), /id="pw"/)
+  // On the Wi-Fi of a router that is here already, nothing asks for its password again.
+  state.gateway = '192.168.1.1'
+  assert.match(at('#/connect/new'), /You already have .*H188A.*id="host"|id="host".*You already have .*H188A/)
+  assert.doesNotMatch(at('#/connect/new'), /id="pw"/)
+  assert.match(at('#/connect/new'), /Sign in to .*H188A.*This is a different router.*Go on without the password/)
+  state.active = 'r'
+  assert.doesNotMatch(at('#/connect/new'), /Sign in to|Go on without the password/)
   location.hash = ''
+})
+
+test('a saved password that waits for the owner’s word is one tap away, with no list and no form', async () => {
+  const { Connect } = await load('pages/connect.tsx')
+  const router = { id: 'r', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: 'Home', username: 'admin', here: true, saved: true, refused: false, last_used: Date.now() }
+  const page = draw(h(Connect, { state: { active: null, gateway: '192.168.1.1', auto: { id: 'r', trying: false, code: 'unsure' }, settings: {}, routers: [router] } }))
+  assert.match(page, /Is this your own Wi-Fi\?.*Home.*always sign in here.*only this time/)
+  assert.doesNotMatch(page, /id="pw"|<li/)
+})
+
+test('a router watched without a password always has a way to type it', async () => {
+  const { Connect } = await load('pages/connect.tsx')
+  const { NeedsPassword } = await load('components/routers.tsx')
+  const router = (id: string, family: string, more = {}) => ({ id, host: '192.168.1.1', family, model: 'DN8245V-56', name: null, username: null, here: true, saved: true, refused: false, last_used: Date.now(), ...more })
+  const at = (hash: string, active: string | null, ...routers: object[]) => { location.hash = hash; return draw(h(Connect, { state: { active, gateway: '192.168.1.1', auto: null, settings: {}, routers } })) }
+  const watched = router('any@192.168.1.1#aa:1', 'any')
+  // Still watching, signed out, or opened from the list of routers.
+  for (const [hash, active] of [['#/connect', watched.id], ['#/home', null], [`#/connect/${watched.id}`, watched.id]] as const) assert.match(at(hash, active, watched), /id="pw"/, hash)
+  // Known with its password as well: the field and the saved password next to it. In use without it, the page is not over yet.
+  const real = router('huawei-ont@192.168.1.1', 'huawei-ont', { name: 'Home' })
+  assert.match(at('#/connect', real.id, { ...real, watching: true }), /Sign in to .*Home.*id="pw".*Use the saved password/)
+  assert.doesNotMatch(at('#/connect', real.id, real), /id="pw"/)
+  // The address of a router that was forgotten since opens the list, not an empty form.
+  assert.doesNotMatch(at('#/connect/gone', null, router('huawei-ont@192.168.1.1', 'huawei-ont')), /id="pw"/)
+  location.hash = ''
+  const notice = (what: string, more = {}) => { queryClient.setQueryData(['/state'], { active: watched.id, routers: [{ ...watched, ...more }] }); return draw(h(NeedsPassword, { what })) }
+  assert.match(notice('wifi'), /Enter the password/)
+  // Bawaba has the password already, so one tap is enough. One the router refused has to be typed again.
+  assert.match(notice('wifi', { ...real, id: watched.id, watching: true }), />Sign in</)
+  assert.match(notice('wifi', { ...real, id: watched.id, watching: true, refused: true }), /Enter the password/)
+  assert.equal(notice('wifi', { ...real, id: watched.id }), '')
+  // No password can open a model Bawaba does not know, so none is asked for.
+  assert.equal(notice('wifi', { unsupported: true }), '')
+  assert.match(notice('rt', { unsupported: true }), /cannot sign in to this model yet/)
 })
 
 test('the app shows every screen with made-up data to someone without a router, and the website keeps its own demo', async () => {

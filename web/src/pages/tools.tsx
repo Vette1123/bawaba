@@ -128,7 +128,7 @@ function History({ snapshot }: { snapshot: Snapshot | null }) {
       {!!data?.points.length && (
         <div>
           <h3>{t('tool.outages')}</h3>
-          {data.outages.length ? <ul className="mt-1 divide-y">{data.outages.slice(0, 12).map((o) => <li key={o.at} className="py-2">{t('tool.outage.row', { time: date(o.at, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), n: o.minutes })}</li>)}</ul> : <p className="mt-1 text-muted-foreground">{t('tool.outages.none')}</p>}
+          {data.outages.length ? <ul className="mt-1 divide-y">{data.outages.slice(0, 12).map((o) => <li key={o.at} className="py-2">{t(o.going ? 'tool.outage.going' : 'tool.outage.row', { time: date(o.going ? o.at - o.minutes * 60_000 : o.at, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), n: o.minutes })}</li>)}</ul> : <p className="mt-1 text-muted-foreground">{t('tool.outages.none')}</p>}
         </div>
       )}
     </Section>

@@ -1,6 +1,6 @@
 import { Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Confirm, Loading, Page, SignalBars, useAct } from '@/components/bits'
+import { Confirm, Loading, Notice, Page, SignalBars, useAct } from '@/components/bits'
 import { DeviceName, DeviceSheet, InternetControl, isOff, RandomMac, useNameOf } from '@/components/device'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
@@ -15,7 +15,7 @@ import { useI18n } from '@/lib/i18n'
 import { closeDetail, openDetail, useDetail } from '@/lib/route'
 
 const waits = (d: DeviceView) => d.blockedBy.includes('door')
-const FILTERS = { online: (d: DeviceView) => d.online, blocked: isOff, all: () => true }
+const FILTERS = { online: (d: DeviceView) => d.online, blocked: isOff, all: (d: DeviceView) => !d.stale }
 const SORTS = {
   name: (a: DeviceView, b: DeviceView) => Number(!a.name) - Number(!b.name) || a.name.localeCompare(b.name),
   signal: (a: DeviceView, b: DeviceView) => (b.rssiDbm ?? -999) - (a.rssiDbm ?? -999),
@@ -29,6 +29,7 @@ export function Devices({ snapshot }: ViewProps) {
   const [filter, setFilter] = useState<keyof typeof FILTERS>('online')
   const [group, setGroup] = useState<string | null>(null)
   const [sort, setSort] = useState<keyof typeof SORTS>('name')
+  const [old, setOld] = useState(false)
   const open = useDetail()
   const setOpen = (mac: string) => openDetail('devices', mac)
   const seen = useAct((mac?: string) => post('/device/seen', { mac }))
@@ -39,8 +40,9 @@ export function Devices({ snapshot }: ViewProps) {
   const all = snapshot?.devices ?? []
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
-    return all.filter(FILTERS[filter]).filter((d) => !group || d.group === group).filter((d) => !s || `${d.name} ${d.group ?? ''} ${d.hostname} ${d.ip} ${d.mac}`.toLowerCase().includes(s)).sort(SORTS[sort])
-  }, [all, q, filter, group, sort])
+    // A search in the whole list also finds what only the router remembers.
+    return all.filter((d) => FILTERS[filter](d) || (filter === 'all' && (old || !!s))).filter((d) => !group || d.group === group).filter((d) => !s || `${d.name} ${d.group ?? ''} ${d.hostname} ${d.ip} ${d.mac}`.toLowerCase().includes(s)).sort((a, b) => Number(!!a.stale) - Number(!!b.stale) || SORTS[sort](a, b))
+  }, [all, q, filter, group, sort, old])
   if (!snapshot) return <Loading rows={8} />
 
   const caps = snapshot.capabilities
@@ -49,6 +51,7 @@ export function Devices({ snapshot }: ViewProps) {
   const fresh = all.filter((d) => d.isNew && d.online && !waits(d))
   const groups = [...new Set(all.flatMap((d) => (d.group ? [d.group] : [])))].sort()
   const first = snapshot.priority && all.find((d) => d.mac === snapshot.priority!.mac)
+  const remembered = all.filter((d) => d.stale).length
   const cut = all.some((d) => d.blockedBy.includes('everyone'))
   const others = all.filter((d) => d.online && !isMine(d) && !isOff(d)).length
 
@@ -71,10 +74,9 @@ export function Devices({ snapshot }: ViewProps) {
         </div>
       )}
       {first && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brass/50 bg-brass-soft px-4 py-3">
-          <p className="min-w-0 break-words">{t('dev.first.banner', { name: nameOf(first), time: duration(Math.max(60, (snapshot.priority!.until - Date.now()) / 1000)), n: snapshot.priority!.mbps })}</p>
-          <Button variant="outline" size="sm" disabled={endFirst.isPending} onClick={() => endFirst.mutate()}>{t('dev.first.stop')}</Button>
-        </div>
+        <Notice action={<Button variant="outline" size="sm" disabled={endFirst.isPending} onClick={() => endFirst.mutate()}>{t('dev.first.stop')}</Button>}>
+          {t('dev.first.banner', { name: nameOf(first), time: duration(Math.max(60, (snapshot.priority!.until - Date.now()) / 1000)), n: snapshot.priority!.mbps })}
+        </Notice>
       )}
       {waiting.length > 0 && (
         <section aria-labelledby="door-title" className="rounded-lg border border-brass/50 bg-brass-soft px-4">
@@ -93,10 +95,9 @@ export function Devices({ snapshot }: ViewProps) {
         </section>
       )}
       {fresh.length > 0 && (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brass/50 bg-brass-soft px-4 py-3">
-          <p className="min-w-0 break-words">{t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d)).join(', ') })}</p>
-          <Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(undefined)}>{t('dev.new.ok')}</Button>
-        </div>
+        <Notice action={<Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(undefined)}>{t('dev.new.ok')}</Button>}>
+          {t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d)).join(', ') })}
+        </Notice>
       )}
 
       {groups.length > 0 && canBlock && (
@@ -150,7 +151,7 @@ export function Devices({ snapshot }: ViewProps) {
                     {knows.signal && <TableCell className="hidden md:table-cell">{d.online && d.rssiDbm !== undefined ? <SignalBars rssi={d.rssiDbm} /> : <span className="text-muted-foreground">–</span>}</TableCell>}
                     {knows.time && <TableCell className="hidden lg:table-cell">
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className={d.online ? '' : 'text-muted-foreground'}>{d.online ? (d.connectedSec ? duration(d.connectedSec) : '–') : ago(d.lastSeen || d.firstSeen)}</span>
+                        <span className={d.online ? '' : 'text-muted-foreground'}>{d.online ? (d.connectedSec ? duration(d.connectedSec) : '–') : d.lastSeen ? ago(d.lastSeen) : t('dev.never')}</span>
                         {d.randomMac && <RandomMac />}
                       </span>
                     </TableCell>}
@@ -160,6 +161,7 @@ export function Devices({ snapshot }: ViewProps) {
               </TableBody>
             </Table>
           )}
+        {filter === 'all' && !q && !group && remembered > 0 && <Button variant="ghost" className="mt-2 h-auto max-w-full shrink py-2 text-start whitespace-normal text-muted-foreground" onClick={() => setOld(!old)}>{t(old ? 'dev.old.hide' : 'dev.old.show', { n: remembered })}</Button>}
       </div>
       {canBlock && (
         <Field orientation="horizontal" className="border-y py-3">

@@ -14,7 +14,8 @@ import { toast } from 'sonner'
 import { APP, call, post, refresh, useCall, useGet, useLive, type DnsFilter, type DnsPreset, type DnsResult, type LanSettings } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
-import { go } from '@/lib/route'
+import { useWatching } from '@/components/routers'
+import { askPassword } from '@/lib/route'
 import { blocks, FILTERS, suits } from '../../../server/dns-filters.ts'
 
 /** Speed is not a choice here because it always counts: the fastest service that does everything ticked is the one recommended. */
@@ -97,12 +98,13 @@ export function Dns({ state, snapshot }: ViewProps) {
   const test = useAct(async () => { setLive([]); await post('/dns/test'); await refresh('/dns') })
   useEffect(() => { if (test.isPending && tick?.result) setLive((l) => (l.some((x) => x.id === tick.result.id) ? l : [...l, tick.result])) }, [tick, test.isPending])
 
+  const watching = useWatching() === 'password'
   const use = useAct(async (r: Row) => {
     if (own) { await post('/mac-dns', { ips: r.id === 'router' ? [] : r.ips.slice(0, 2) }); return refresh('/mac-dns') }
     if (!caps.includes('setLan')) return
     await call('setLan', r.id === 'router' ? { dnsAuto: true } : { dnsAuto: false, dns: r.ips.slice(0, 2) })
     await refresh('call:lan')
-  }, (r) => { const name = r.id === 'router' ? t('dns.router') : r.name; if (own) return t('dns.mac.applied', { name }); if (caps.includes('setLan')) return t('dns.applied', { name }); if (snapshot?.router.family === 'any') toast.info(t('dns.sign'), { duration: 12_000, action: { label: t('rt.watch.sign'), onClick: () => go('connect') } }); else toast.info(t('dns.manual', { ips: r.ips.join(', ') }), { duration: 12_000 }); return undefined })
+  }, (r) => { const name = r.id === 'router' ? t('dns.router') : r.name; if (own) return t('dns.mac.applied', { name }); if (caps.includes('setLan')) return t('dns.applied', { name }); if (watching) toast.info(t('dns.sign'), { duration: 12_000, action: { label: t('rt.watch.sign'), onClick: () => askPassword() } }); else toast.info(t('dns.manual', { ips: r.ips.join(', ') }), { duration: 12_000 }); return undefined })
 
   const follow = useAct(async () => { await post('/mac-dns', { ips: [] }); await refresh('/mac-dns') }, t('dns.mac.applied', { name: t('dns.router') }))
 
