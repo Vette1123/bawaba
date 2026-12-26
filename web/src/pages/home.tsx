@@ -41,14 +41,18 @@ export function LiveSpeed({ snapshot }: { snapshot: Snapshot | null }) {
   )
 }
 
-export function Home({ snapshot: s }: ViewProps) {
+export function Home({ state: app, snapshot: s }: ViewProps) {
   const { t, ago, bytes, duration, num, ms, mbps } = useI18n()
   const health = useGet<Health>('/health?hours=24', { every: 60_000 })
   const assistant = useGet<AssistantState>('/assistant')
   const today = useToday()
   const checkup = useCheckup()
   const float = useFloat()
-  const signIn = useAct(async () => { await post('/disconnect'); await refresh('/state') })
+  const signIn = useAct(async () => {
+    const r = app.routers.find((x) => x.id === app.active)
+    // The router only ended the session. With the password saved, one tap is enough.
+    try { await (s?.error?.code === 'expired' && r?.saved && !r.refused ? post('/connect-saved', { id: r.id }) : post('/disconnect')) } finally { await refresh('/state') }
+  })
   const report = assistant.data?.report
   const todo = report?.findings.filter((f) => f.level !== 'good') ?? []
   const online = s?.devices.filter((d) => d.online) ?? []

@@ -1,4 +1,4 @@
-import { Activity, BookOpen, House, KeyRound, Menu, MonitorSmartphone, ScrollText, Settings2, Signal, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
+import { Activity, BookOpen, House, Menu, MonitorSmartphone, ScrollText, Settings2, Signal, SlidersHorizontal, Sparkles, Waypoints, Wifi, Wrench, type LucideIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { contact } from '@/components/bits'
@@ -8,9 +8,9 @@ import { APK, APP, DEMO, PLAY, useGet, useLive, type AppState, type AssistantSta
 import type { Key } from '@/lib/dict'
 import { useI18n } from '@/lib/i18n'
 import { AWAY } from '@/lib/pwa'
-import { askPassword, href, type Page } from '@/lib/route'
+import { href, type Page } from '@/lib/route'
 import { Mark } from './mark.tsx'
-import { RouterSwitcher, useWatching } from './routers.tsx'
+import { RouterSwitcher, useEnter, useWatching } from './routers.tsx'
 
 export interface ViewProps { state: AppState; snapshot: Snapshot | null }
 
@@ -123,7 +123,7 @@ function RouterLine({ state, snapshot, onGo }: { state: AppState; snapshot: Snap
 
 export function Shell({ state, snapshot, route, children }: ViewProps & { route: Page; children: ReactNode }) {
   const { t, lang } = useI18n()
-  const watching = useWatching() === 'password'
+  const watching = useWatching() === 'password', enter = useEnter()
   const online = useLive('online'), site = lang === 'ar' ? '/ar/' : '/'
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
@@ -161,8 +161,8 @@ export function Shell({ state, snapshot, route, children }: ViewProps & { route:
         {watching && !['router', 'wifi', 'settings', 'guide', 'log'].includes(route) && (
           <div className="border-b bg-secondary text-sm">
             <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-4 px-[max(1rem,env(safe-area-inset-left))] py-1.5 sm:px-8">
-              <p>{t('app.watching')}</p>
-              <Button variant="ghost" className="-me-2.5 h-11 lg:h-9" onClick={() => askPassword()}><KeyRound aria-hidden />{t('rt.watch.sign')}</Button>
+              <p>{t(enter.saved ? 'app.watching.saved' : 'app.watching')}</p>
+              <Button variant="ghost" className="-me-2.5 h-11 lg:h-9" disabled={enter.busy} onClick={enter.go}>{enter.icon}{enter.label}</Button>
             </div>
           </div>
         )}

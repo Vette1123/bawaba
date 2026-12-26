@@ -71,7 +71,7 @@ const health = (hours: number): Health => {
   const step = (hours * HOUR) / 240
   const outs = [{ at: start - 9.2 * HOUR, minutes: 14 }, { at: start - 21 * HOUR, minutes: 6 }]
   return {
-    outages: WORST ? Array.from({ length: 40 }, (_, i) => ({ at: start - (i + 1) * 0.55 * HOUR, minutes: 1 + (i % 9) * 60 })) : outs.filter((o) => o.at > start - hours * HOUR),
+    outages: WORST ? Array.from({ length: 40 }, (_, i) => ({ at: start - (i + 1) * 0.55 * HOUR, minutes: 1 + (i % 9) * 60, ...(i ? {} : { going: true }) })) : outs.filter((o) => o.at > start - hours * HOUR),
     points: Array.from({ length: 240 }, (_, i) => {
       const at = start - (240 - i) * step
       const h = new Date(at).getHours()
@@ -132,8 +132,8 @@ let checkedAt = start - 3 * HOUR
 const report = () => ({ at: checkedAt, score: score(findings), findings, dns: results })
 
 const app: AppState = {
-  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'missing', 'signing', 'refused', 'routers'].includes(q.get('screen') ?? '') ? null : 'demo',
-  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : null, gateway: '192.168.1.1', nativeKey: '', routers: ['connect', 'missing'].includes(q.get('screen') ?? '') ? [] : [
+  phone: null, locked: q.get('screen') === 'lock', active: ['connect', 'missing', 'signing', 'refused', 'unsure', 'routers'].includes(q.get('screen') ?? '') ? null : 'demo',
+  auto: q.get('screen') === 'signing' ? { id: 'demo', trying: true } : q.get('screen') === 'refused' ? { id: 'demo', trying: false, code: 'session_busy' } : q.get('screen') === 'unsure' ? { id: 'demo', trying: false, code: 'unsure' } : null, gateway: '192.168.1.1', nativeKey: '', routers: ['connect', 'missing'].includes(q.get('screen') ?? '') ? [] : [
     { id: 'demo', host: '192.168.1.1', family: WATCH ? 'any' : 'huawei-ont', model: 'DN8245V-56', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase-on-the-second-floor' : 'Home', username: 'admin', last_used: start - HOUR, here: true, saved: true, refused: false, unsupported: q.has('unsupported') },
     { id: 'shop', host: '192.168.1.1', family: 'zte', model: 'ZXHN H188A', name: WORST ? 'Router-in-the-hallway-behind-the-very-large-bookcase' : 'Shop', username: 'admin', last_used: start - 3 * DAY, here: false, saved: true, refused: WORST },
     { id: 'family', host: '192.168.8.1', family: 'huawei-lte', model: 'B315s-608', name: WORST ? null : 'Family house', username: 'admin', last_used: start - 20 * DAY, here: false, saved: false, refused: false },

@@ -1,10 +1,10 @@
-import { Plus } from 'lucide-react'
+import { LoaderCircle, Plus } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 import { CopyButton, Page, Section, useAct } from '@/components/bits'
 import { ThisPhone } from '@/components/app'
 import { PairPhones, ThisApp } from '@/components/phone'
-import { RouterList, useWatching } from '@/components/routers'
+import { isWatched, RouterList, useWatching } from '@/components/routers'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
 import { Field, FieldContent, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -104,7 +104,7 @@ export function Settings({ state, snapshot }: ViewProps) {
           </div>
         </Section>
 
-        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => openDetail('connect', 'new')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" onClick={() => signOut.mutate()}>{t(state.routers.find((r) => r.id === state.active)?.family === 'any' ? 'set.unwatch' : 'set.signout')}</Button></>}>
+        <Section title={t('set.routers')} hint={t('set.routers.hint')} className="lg:col-span-2" actions={<><Button variant="outline" onClick={() => openDetail('connect', 'new')}><Plus aria-hidden />{t('routers.add')}</Button><Button variant="ghost" disabled={signOut.isPending} onClick={() => signOut.mutate()}>{signOut.isPending && <LoaderCircle className="animate-spin" aria-hidden />}{t(state.routers.some((r) => r.id === state.active && isWatched(r)) ? 'set.unwatch' : 'set.signout')}</Button></>}>
           <RouterList state={state} lost={!!snapshot?.error} />
         </Section>
       </div>

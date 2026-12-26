@@ -302,7 +302,7 @@ test('the choice made in the first version still counts', () => {
 function wander() {
   const w = {
     ip: '192.168.1.1' as string | null, mac: 'home' as string | null, time: 0, cur: null as { id: string; gone: boolean } | null, out: false, tried: [] as string[],
-    fail: null as InstanceType<typeof RouterError> | null, saved: [{ id: 'office', host: '192.168.8.1' }, { id: 'home', host: '192.168.1.1' }] as { id: string; host: string; mac?: string }[],
+    fail: null as InstanceType<typeof RouterError> | null, saved: [{ id: 'office', host: '192.168.8.1' }, { id: 'home', host: '192.168.1.1' }] as { id: string; host: string; mac?: string; family?: string }[],
   }
   const auto = autoSignIn({
     here: async () => ({ ip: w.ip, mac: w.mac }), saved: () => w.saved, current: () => w.cur, signedOut: () => w.out, now: () => w.time,
@@ -310,6 +310,43 @@ function wander() {
   })
   return { w, auto }
 }
+
+test('one router is one entry, signed in or not, and what is done to it goes for both of its rows', async (t) => {
+  const row = (id: string, family: string, name: string | null, mac: string | null, last: number) => db.prepare("INSERT INTO routers (id, host, family, model, name, mac, last_used) VALUES (?, '127.0.0.1', ?, 'DN8245V-56', ?, ?, ?)").run(id, family, name, mac, last)
+  t.after(() => { db.exec('DELETE FROM routers'); session.router = null })
+  const shown = async () => { const s = (await (api['GET /state'] as (a: object, who: object) => Promise<{ active: string | null; routers: { id: string; watching: boolean }[] }>)({}, {})); return [s.active, s.routers.map((r) => [r.id, r.watching])] }
+  row('real', 'huawei-ont', 'Home', null, 1); row('seen', 'any', null, null, 2) // watched after signing out, so used last
+  const use = (id: string | null) => { session.router = id ? savedRouters().find((r) => r.id === id)! : null }
+  use(null); assert.deepEqual(await shown(), [null, [['real', false]]])
+  use('real'); assert.deepEqual(await shown(), ['real', [['real', false]]])
+  use('seen'); assert.deepEqual(await shown(), ['real', [['real', true]]])
+  // Another home at the same address is another router.
+  row('hotel', 'any', null, 'cc:3', 3); db.prepare("UPDATE routers SET mac = 'aa:1' WHERE id IN ('real', 'seen')").run()
+  use('hotel'); assert.deepEqual(await shown(), ['hotel', [['hotel', true], ['real', false]]])
+  use(null)
+  await post('/router/rename', { id: 'real', name: 'Flat' })
+  assert.deepEqual(savedRouters().map((r) => [r.id, r.name]), [['hotel', null], ['seen', 'Flat'], ['real', 'Flat']])
+  await post('/forget', { id: 'real' })
+  assert.deepEqual(savedRouters().map((r) => r.id), ['hotel'])
+})
+
+test('after a restart the saved password is used, also when the router was last watched without it', async () => {
+  const { w, auto } = wander()
+  w.saved = [{ id: 'seen', host: '192.168.1.1', family: 'any' }, { id: 'real', host: '192.168.1.1', family: 'huawei-ont' }]
+  await auto.tick()
+  assert.deepEqual(w.tried, ['real'])
+})
+
+test('a router that does not say which one it is waits for the owner’s word, and is not asked again by itself', async () => {
+  const { w, auto } = wander()
+  w.fail = new RouterError('cert_changed', 'x', { noLogin: true, unsure: true })
+  await auto.tick(); w.time = 1e9; await auto.tick()
+  assert.deepEqual(auto.status(), { id: 'home', trying: false, code: 'unsure' })
+  assert.deepEqual(w.tried, ['home'])
+  w.cur = { id: 'home', gone: false }
+  await auto.tick()
+  assert.equal(auto.status(), null)
+})
 
 test('two homes with the same model at the same address stay two routers', async () => {
   const at = (id: string, mac: string | null) => ({ id, host: '192.168.1.1', family: 'zte', mac })

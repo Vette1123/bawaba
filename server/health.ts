@@ -41,9 +41,12 @@ export function healthHistory(hours: number) {
   const router = session.router?.id ?? null
   const since = Date.now() - hours * 3_600_000
   const bucket = Math.max(60_000, (hours * 3_600_000) / 240)
+  // One that is not over yet counts too, up to the last look at the line.
+  const open = lastOutage(router), seen = (db.prepare('SELECT max(at) AS at FROM health WHERE router IS ?').get(router) as { at: number | null }).at
+  const going: { at: number; minutes: number; going?: true }[] = open?.kind === 'internet_down' && seen && seen > since ? [{ at: seen, minutes: Math.max(1, Math.round((seen - open.at) / 60_000)), going: true }] : []
   return {
     points: db.prepare('SELECT CAST(at / ? AS INTEGER) * ? AS at, avg(gw) AS gw, avg(net) AS net, avg(loss) AS loss FROM health WHERE router IS ? AND at > ? GROUP BY CAST(at / ? AS INTEGER) ORDER BY 1').all(Math.round(bucket), Math.round(bucket), router, since, Math.round(bucket)),
-    outages: (db.prepare("SELECT at, data FROM events WHERE router IS ? AND kind = 'internet_up' AND at > ? ORDER BY id DESC").all(router, since) as { at: number; data: string }[])
-      .map((e) => ({ at: e.at, minutes: JSON.parse(e.data).minutes as number })),
+    outages: going.concat((db.prepare("SELECT at, data FROM events WHERE router IS ? AND kind = 'internet_up' AND at > ? ORDER BY id DESC").all(router, since) as { at: number; data: string }[])
+      .map((e) => ({ at: e.at, minutes: JSON.parse(e.data).minutes as number }))),
   }
 }

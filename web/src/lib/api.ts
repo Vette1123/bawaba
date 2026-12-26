@@ -127,7 +127,7 @@ export interface AppState {
   auto: import('../../../server/autosign.ts').AutoStatus | null
   gateway: string | null
   nativeKey: string
-  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number; /** This Mac is on it now. */ here: boolean; /** Its password is in the Keychain. */ saved: boolean; /** The router said no to it last time. */ refused: boolean; /** Bawaba cannot sign in to this model. */ unsupported?: boolean }[]
+  routers: { id: string; host: string; family: string; model: string; name: string | null; username: string | null; last_used: number; /** This Mac is on it now. */ here: boolean; /** Its password is in the Keychain. */ saved: boolean; /** In use without signing in. */ watching?: boolean; /** Signs in by itself although this router does not say which one it is. */ always?: boolean; /** The router said no to it last time. */ refused: boolean; /** Bawaba cannot sign in to this model. */ unsupported?: boolean }[]
   supported: { id: string; models: string[] }[]
   settings: {
     notifications: boolean; appLock: boolean; dnsFilters: DnsFilter[]; autopilot: import('../../../server/diagnose.ts').Autopilot
@@ -141,7 +141,7 @@ export interface AppState {
     root: string
   }
 }
-export interface Health { points: { at: number; gw: number | null; net: number | null; loss: number }[]; outages: { at: number; minutes: number }[] }
+export interface Health { points: { at: number; gw: number | null; net: number | null; loss: number }[]; outages: { at: number; minutes: number; /** Not over yet. */ going?: boolean }[] }
 export interface Usage { from: number; days: number; rows: { hour: number; rx: number; tx: number; online_sec: number }[] }
 export interface UsageByDevice { mac: string; name: string; rx: number; tx: number; online_sec: number }
 export interface LogEvent { id: number; at: number; kind: string; data: Record<string, string | number | boolean | null> }

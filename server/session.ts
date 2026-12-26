@@ -6,7 +6,7 @@ import {
 } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { forgetProvider } from './isp.ts'
-import { hardwarePin, later, ownIps, ownName, PACE, realMacs, whenUnsure } from './os.ts'
+import { hardwarePin, later, ownIps, ownName, PACE, realMacs, vouch, whenUnsure } from './os.ts'
 import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 
 export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number; mac?: string | null }
@@ -74,6 +74,11 @@ export function sameRouter<R extends Pick<SavedRouter, 'host' | 'family' | 'mac'
   const here = rows.filter((r) => r.host === host && r.family === family)
   return here.find((r) => mac && r.mac === mac) ?? here.find((r) => !mac || !r.mac)
 }
+
+type Entry = Pick<SavedRouter, 'host' | 'family' | 'mac'>
+/** One router can be kept twice: with its password, and from watching it without. The other of the two. */
+export const otherEntry = <R extends Entry>(rows: R[], r: Entry): R | undefined =>
+  rows.find((x) => x.host === r.host && (x.family === 'any') !== (r.family === 'any') && (!x.mac || !r.mac || x.mac === r.mac))
 
 /** The entry this router had while it was only watched. A phone cannot read hardware addresses, so there one without an address counts. */
 export function watchedBefore<R extends Pick<SavedRouter, 'host' | 'family' | 'mac'>>(rows: R[], host: string, mac: string | null): R | undefined {
@@ -169,6 +174,7 @@ class Session {
     const driver = createDriver(found.family, http)
     try {
       if (creds) await this.turn(() => driver.login(creds), false)
+      if (creds) await vouch(id)
     } catch (e) {
       logEvent(id, 'login_failed', { code: (e as RouterError).code ?? 'error' })
       if (known && (e as RouterError).code === 'cert_changed') (e as RouterError).detail.id = known.id
@@ -188,7 +194,7 @@ class Session {
     db.prepare(`INSERT INTO routers (id, host, family, model, pin, username, last_used, name, mac) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET model = excluded.model, pin = excluded.pin, username = excluded.username, last_used = excluded.last_used,
         name = coalesce(excluded.name, name), mac = coalesce(excluded.mac, mac)`)
-      .run(id, host, found.family, found.model, pin ?? null, creds?.username ?? null, Date.now(), as.name || known?.name || watched?.name || null, mac)
+      .run(id, host, found.family, found.model, pin ?? null, creds?.username ?? null, Date.now(), as.name || known?.name || watched?.name || otherEntry(savedRouters(), { host, family: found.family, mac })?.name || null, mac)
     if (cannot !== undefined) setting.set(`unsupported:${id}`, cannot)
     this.driver = driver
     this.router = routerRow(id)!
@@ -235,7 +241,7 @@ class Session {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
     for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
-    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'unsupported', 'last']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
+    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'unsupported', 'always', 'last']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }
 

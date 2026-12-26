@@ -16,7 +16,8 @@ export function toBars({ points, outages }: Health, now: number): Bar[] {
     const outageMin = outages.reduce((n, o) => n + Math.max(0, Math.min(o.at, to) - Math.max(o.at - o.minutes * 60_000, from)), 0) / 60_000
     const speed = ms === null ? 0 : Math.max(0.12, Math.min(1, 1 - (ms - 25) / 200))
     const fill = Math.max(0.12, speed * (1 - loss / 100))
-    const state = outageMin >= 2 || loss >= 60 ? 'outage' : !inside.length ? 'none' : fill < 0.5 ? 'slow' : 'good'
+    // Lost answers alone are a slow line. It is an outage when nothing answered, or when one was counted.
+    const state = outageMin >= 2 || (inside.length && ms === null) ? 'outage' : !inside.length ? 'none' : fill < 0.5 ? 'slow' : 'good'
     return { from, ms, loss, outageMin, state, fill }
   })
 }

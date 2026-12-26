@@ -1,6 +1,8 @@
+import { setting } from './db.ts'
 import { RouterError } from './drivers/types.ts'
+import { hasLogin } from './keychain.ts'
 import { certain, gatewayIp, hardwarePin, placeOf } from './os.ts'
-import { savedRouters, session } from './session.ts'
+import { otherEntry, refused, savedRouters, session } from './session.ts'
 
 export interface AutoStatus { id: string; trying: boolean; code?: string }
 
@@ -8,7 +10,7 @@ export interface AutoStatus { id: string; trying: boolean; code?: string }
 export function autoSignIn(on: {
   /** The router this Mac goes through right now, and its hardware address: two homes can both use 192.168.1.1. */
   here: () => Promise<{ ip: string | null; mac: string | null; place?: string | null }>
-  saved: () => { id: string; host: string; mac?: string | null }[]
+  saved: () => { id: string; host: string; mac?: string | null; family?: string }[]
   /** Who is signed in, and whether that router stopped answering. */
   current: () => { id: string; gone: boolean } | null
   /** The owner pressed "Sign out" and wants to stay out, or is signing in right now. */
@@ -38,7 +40,8 @@ export function autoSignIn(on: {
         // A router that restarts is still the owner's choice. Only another network moves Bawaba on.
         if (!moved && (cur || now() < next)) return
         // A router known by its hardware address is only itself. The others are checked when signing in.
-        const local = on.saved().filter((r) => r.host === ip && (!r.mac || r.mac === mac)).sort((a, b) => Number(b.mac === mac) - Number(a.mac === mac))[0]
+        // The entry with a password goes before the one from watching, whichever was used last.
+        const local = on.saved().filter((r) => r.host === ip && (!r.mac || r.mac === mac)).sort((a, b) => Number(b.mac === mac) - Number(a.mac === mac) || Number(a.family === 'any') - Number(b.family === 'any'))[0]
         // With a VPN on, the way out is not the router, so the last one used is still worth a try. A known address with other hardware is another home.
         const r = local ?? (cur || on.saved().some((x) => x.host === ip) ? undefined : on.saved()[0])
         if (!r || r.id === cur?.id) return
@@ -52,7 +55,8 @@ export function autoSignIn(on: {
           const { code, detail } = e as RouterError
           // Someone else is signed in, or the router is still starting. Anything else waits for the owner, or for another network.
           next = ['unreachable', 'session_busy'].includes(code) ? now() + 120_000 : Infinity
-          status = local && !detail?.noLogin ? { id: r.id, trying: false, code: code ?? 'unreachable' } : null
+          // `unsure` waits for the owner's word: the password is here, and this router does not say which one it is.
+          status = !local ? null : detail?.unsure ? { id: r.id, trying: false, code: 'unsure' } : detail?.noLogin ? null : { id: r.id, trying: false, code: code ?? 'unreachable' }
         }
       } finally {
         busy = false
@@ -69,11 +73,21 @@ export const auto = autoSignIn({
   saved: savedRouters,
   current: () => session.router && { id: session.router.id, gone: ['unreachable', 'elsewhere'].includes(session.snapshot?.error?.code ?? '') },
   signedOut: () => session.signedOut || session.connecting,
-  signIn: (id) => certain(savedRouters().find((r) => r.id === id)).then((ok) => {
-    if (!ok) throw new RouterError('cert_changed', 'This may be another router at the same address.', { noLogin: true })
-    return session.connectSaved(id)
-  }).then(
-    () => console.log('Signed in to the router.'),
-    (e: Error) => { console.log(`Not signed in: ${e.message}`); throw e },
-  ),
+  signIn: async (id) => {
+    const all = savedRouters(), r = all.find((x) => x.id === id), other = r && r.family !== 'any' ? otherEntry(all, r) : undefined
+    try {
+      try {
+        if (!(await certain(r, setting.get(`always:${id}`, false)))) throw new RouterError('cert_changed', 'This may be another router at the same address.', { noLogin: true, unsure: !refused(id) && (await hasLogin(id)) })
+        await session.connectSaved(id)
+      } catch (e) {
+        // Its password was not kept, was refused, or waits for the owner's word. Then it is watched, if that is how they left it.
+        if (!other || !(e as RouterError).detail?.noLogin) throw e
+        await session.connectSaved(other.id)
+      }
+      console.log('Signed in to the router.')
+    } catch (e) {
+      console.log(`Not signed in: ${(e as Error).message}`)
+      throw e
+    }
+  },
 })

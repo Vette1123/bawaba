@@ -13,7 +13,7 @@ import { shareReport } from './report.ts'
 import { auto } from './autosign.ts'
 import { appRoot, authenticate } from './os.ts'
 import { FILTERS } from './dns-filters.ts'
-import { emit, gatewayIp, hardwarePin, refused, runJobs, savedRouters, session, unsupported } from './session.ts'
+import { emit, gatewayIp, hardwarePin, otherEntry, refused, runJobs, savedRouters, session, unsupported } from './session.ts'
 import { lookup, PRESETS, type DnsResult } from './tools/dns.ts'
 import { findMtu, ping, publicIp, quickCheck, quality, rateChannels, traceroute, wake, wifiScan, wifiSignal } from './tools/net.ts'
 import { speedTest, type SpeedResult } from './tools/speed.ts'
@@ -35,14 +35,26 @@ async function routers(gateway: string | null) {
   // A phone can need over a second to recognise the router. The first screen does not wait: until then the address decides.
   const pin = gateway && (await Promise.race([hardwarePin(gateway), new Promise<undefined>((r) => { setTimeout(r, 60) })]))
   const mac = pin === undefined ? pin : pin?.slice(4) || null
-  return Promise.all(savedRouters().map(async ({ pin: _pin, mac: own, ...r }) => ({ ...r, here: r.host === gateway && (!own || mac === undefined || own === mac), saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id), unsupported: unsupported(r.id) })))
+  // A router kept twice is shown once, as the entry with its password. `watching` says that Bawaba is not using that password now.
+  const all = savedRouters(), used = all.find((r) => r.id === session.router?.id)
+  const watched = used?.family === 'any' ? (otherEntry(all, used) ?? used).id : null
+  return Promise.all(all.filter((r) => r.family !== 'any' || !otherEntry(all, r)).map(async ({ pin: _pin, mac: own, ...r }) => ({
+    ...r, watching: r.id === watched, here: r.host === gateway && (!own || mac === undefined || own === mac),
+    saved: r.family === 'any' || (await hasLogin(r.id)), refused: refused(r.id), unsupported: unsupported(r.id), always: setting.get(`always:${r.id}`, false),
+  })))
+}
+
+/** What the owner does to a router goes for both of its entries. */
+const bothOf = (id: string) => {
+  const all = savedRouters(), r = all.find((x) => x.id === id), other = r && otherEntry(all, r)
+  return other ? [id, other.id] : [id]
 }
 
 export const api: Record<string, Handler> = {
   'GET /state': async (_, who) => { const gateway = await gatewayIp(), saved = await routers(gateway), near = saved.find((r) => r.here && r.saved && !r.refused); return {
     locked: !who.phone && appLock.locked, phone: who.phone ? { mac: who.mac ?? null } : null,
     ...(!who.phone && appLock.locked ? {} : {
-      routers: saved, active: session.router?.id ?? null, auto: auto.status() ?? (near && auto.looking() ? { id: near.id, trying: true } : null), gateway,
+      routers: saved, active: (saved.find((r) => r.watching) ?? session.router)?.id ?? null, auto: auto.status() ?? (near && auto.looking() ? { id: near.id, trying: true } : null), gateway,
       supported: families.map((f) => ({ id: f.id, models: f.models })),
       settings: { notifications: setting.get('notifications', true), appLock: setting.get('appLock', false), dnsFilters: dnsFilters(), autopilot: autopilot(), customDns: setting.get('customDns', []), onboarded: setting.get('onboarded', false), watch: setting.get('watch', true), isp: provider(), root: appRoot },
     }),
@@ -61,12 +73,14 @@ export const api: Record<string, Handler> = {
   // Always signs out. `left` names whoever the router would not let go of. Their record stays, so Devices still shows it after the next sign-in.
   'POST /disconnect': () => leave(async (left) => { await session.disconnect(); session.signedOut = true; return { left: left.map((d) => d.name) } }),
   'POST /forget': async (a) => {
-    const id = text(a.id, 'Router')
-    if (session.router?.id !== id) return session.forget(id)
+    const ids = bothOf(text(a.id, 'Router')), forget = async () => { for (const id of ids) await session.forget(id) }
+    if (!ids.includes(session.router?.id ?? '')) return forget()
     // Forgetting deletes the record of who is cut off, so it waits until nobody is.
-    return leave(async (left, why) => { if (left.length) throw why; session.signedOut = true; return session.forget(id) })
+    return leave(async (left, why) => { if (left.length) throw why; session.signedOut = true; return forget() })
   },
-  'POST /router/rename': (a) => { session.rename(text(a.id, 'Router'), str(a.name, 'Name', 40).trim()); return { ok: true } },
+  'POST /router/rename': (a) => { for (const id of bothOf(text(a.id, 'Router'))) session.rename(id, str(a.name, 'Name', 40).trim()); return { ok: true } },
+  // The owner's word that a router which does not say who it is may have its saved password without asking.
+  'POST /router/always': (a) => { const id = text(a.id, 'Router'); if (!savedRouters().some((r) => r.id === id)) bad('That router is not saved here.'); setting.set(`always:${id}`, a.on === true); return { ok: true } },
   // The owner's own login, to use on the router's page. Only on the Mac itself, and only after Touch ID.
   'POST /router/login': async (a, who) => {
     if (who.phone) throw new RouterError('invalid', 'Saved passwords are only shown on the Mac.')

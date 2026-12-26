@@ -73,7 +73,9 @@ export const hardwarePin = (ip: string): Promise<string | null> =>
 /** Changes when this machine joins another network. */
 export const placeOf = (ip: string) => hardwarePin(ip)
 /** Whether a saved login may go out by itself. A Mac can always check the router's address first, and `connect` does. */
-export const certain = async (_r?: { host: string; family: string; pin: string | null; mac?: string | null }) => true
+export const certain = async (_r?: { id: string; host: string; family: string; pin: string | null; mac?: string | null }, _always?: boolean) => true
+/** Told of every sign-in that worked. A Mac has nothing to remember, for the same reason. */
+export const vouch = async (_id: string) => {}
 /** What to compare a saved pin with when the router's address cannot be read now. Here that alone is suspicious. */
 export const whenUnsure = (_pin?: string): string | null => null
 
