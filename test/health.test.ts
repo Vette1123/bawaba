@@ -19,13 +19,21 @@ old.exec(`
   INSERT INTO health VALUES (${LONG_AGO}, 1, 22, 0);
 `)
 old.close()
-const { healthHistory, sample } = await import('../server/health.ts')
+const { healthHistory, lineNow, sample } = await import('../server/health.ts')
 const { db, logEvent, runs, saveRun } = await import('../server/db.ts')
 const { session } = await import('../server/session.ts')
 const { api } = await import('../server/api.ts')
 const me = { mac: null } as unknown as Parameters<(typeof api)[string]>[1]
 /** Bawaba looks after this router now. */
 const on = (id: string | null) => { session.router = id ? ({ id, host: '192.168.1.1' } as NonNullable<typeof session.router>) : null }
+
+test('a line that stalls for a moment is asked again before it counts as down', async () => {
+  const reading = (lossPct: number) => ({ sent: 3, lossPct, minMs: null, avgMs: lossPct === 100 ? null : 47, maxMs: null, jitterMs: null })
+  const after = async (...losses: number[]) => { let n = 0; const r = await lineNow(async () => reading(losses[n++]!), 1); return [r.lossPct, n] }
+  assert.deepEqual(await after(100, 0), [0, 2], 'back a moment later')
+  assert.deepEqual(await after(100, 100), [100, 2], 'really down')
+  assert.deepEqual(await after(67), [67, 1], 'something came back, so nothing more is asked')
+})
 
 test('what was measured before stays with the router used last', () => {
   on(SHOP)
