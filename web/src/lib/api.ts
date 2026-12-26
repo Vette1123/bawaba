@@ -83,7 +83,8 @@ export function push<K extends keyof Events>(type: K, data: Events[K]) {
   for (const s of subs) s()
 }
 export function useLive<K extends keyof Events>(type: K): Events[K] | undefined {
-  return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, () => state[type] as Events[K] | undefined)
+  const now = () => state[type] as Events[K] | undefined
+  return useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb) }, now, now)
 }
 export function useStream(on: boolean) {
   useEffect(() => {

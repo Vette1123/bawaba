@@ -209,6 +209,7 @@ export const dict = {
   'error.needs_lock': ['This phone has no screen lock yet. Set a PIN, pattern or fingerprint first.', 'الموبايل مالوش قفل شاشة لسه. اعمل رقم سري أو نقش أو بصمة الأول.'],
   'error.elsewhere': ['This Mac is not on {name} now. Join its Wi-Fi first. If you replaced the router, add the new one.', 'الماك مش على {name} دلوقتي. اتصل بالواي فاي بتاعه الأول. ولو غيّرت الراوتر نفسه، ضيف الجديد.'],
   'error.elsewhere.app': ['This phone is not on {name} now. Join its Wi-Fi first. If you replaced the router, add the new one.', 'موبايلك مش على {name} دلوقتي. اتصل بالواي فاي بتاعه الأول. ولو غيّرت الراوتر نفسه، ضيف الجديد.'],
+  'error.unsure': ['This phone joined another Wi-Fi, and its router does not say whose it is. If it is yours, open Overview and sign in again.', 'موبايلك اتصل بواي فاي تاني، والراوتر بتاعه مش بيعرّف نفسه. لو ده الراوتر بتاعك، افتح «نظرة عامة» وادخل تاني.'],
   'error.cert_changed': ['This router’s security certificate changed since last time. That is normal after a reset or a firmware update. If you did neither, do not sign in.', 'شهادة أمان الراوتر اتغيّرت عن آخر مرة. ده طبيعي بعد إعادة الضبط أو تحديث السوفتوير. لو ما عملتش حاجة من دي، ما تسجّلش دخول.'],
   'error.limit_reached': ['The router’s block list is full. Let one device back in first.', 'قايمة الحظر في الراوتر اتملت. رجّع جهاز الأول.'],
   'error.rejected.unread': ['Bawaba could not read this setting on your router, so it changed nothing.', 'بوابة ما قدرتش تقرا الإعداد ده على الراوتر، فما غيّرتش حاجة.'],

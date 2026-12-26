@@ -197,7 +197,7 @@ export const OPTIONAL = [
 ] as const
 
 export type ErrorCode =
-  | 'unreachable' | 'bad_credentials' | 'locked' | 'session_busy' | 'expired' | 'cert_changed' | 'elsewhere'
+  | 'unreachable' | 'bad_credentials' | 'locked' | 'session_busy' | 'expired' | 'cert_changed' | 'elsewhere' | 'unsure'
   | 'rejected' | 'unsupported' | 'invalid' | 'limit_reached' | 'bad_code'
   | 'app_locked' | 'not_found' | 'needs_location' | 'location_off' | 'needs_network' | 'needs_lock'
 

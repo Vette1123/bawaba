@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { toast } from 'sonner'
 import { errorText, useAct } from '@/components/bits'
 import { Mark } from '@/components/mark'
-import { AskSupport, isWatched, routerName, useWatching, type Saved } from '@/components/routers'
+import { AskSupport, isWatched, routerName, useActive, useWatching, type Saved } from '@/components/routers'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -49,7 +49,17 @@ function Portal({ children }: { children: ReactNode }) {
 }
 
 type Found = { family: string; model: string } | null
-type Try = { by: 'saved'; router: Saved; again?: true; always?: true } | { by: 'form' | 'watch'; body: object }
+type Try = { by: 'saved'; router: Saved; again?: true; sure?: true; always?: true } | { by: 'form' | 'watch'; body: object }
+
+/**
+ * The router whose saved password waits for the owner's word, because it does not say which one it is. The page is opened
+ * on one with a good password only to ask that, `waiting` is the one Bawaba did not dare to sign in to by itself.
+ */
+export function inDoubt(routers: Saved[], opened: string | null, waiting: string | null, tried?: Try, code?: string) {
+  if (code === 'bad_credentials') return
+  if (tried) return tried.by === 'saved' && (tried.sure || code === 'unsure') ? tried.router : undefined
+  return routers.find((r) => r.id === (opened ?? waiting) && r.saved && !r.refused && r.family !== 'any')
+}
 
 export function Connect({ state: live }: { state: AppState }) {
   const i = useI18n()
@@ -57,7 +67,7 @@ export function Connect({ state: live }: { state: AppState }) {
   const [state, setState] = useState(live), signing = useIsMutating({ mutationKey: ['sign-in'] }) > 0
   if (!signing && state !== live) setState(live)
   const { t, duration, has, ago, list } = i
-  const inUse = state.routers.find((r) => r.id === state.active)
+  const active = useActive(state), inUse = state.routers.find((r) => r.id === state.active)
   const here = state.routers.find((r) => r.here && r.family !== 'any') ?? state.routers.find((r) => r.here), watched = !!inUse && isWatched(inUse)
   const routers = [...state.routers].sort((a, b) => Number(b.here) - Number(a.here))
   // A router that is only watched opens on the password. With a saved one here the list comes first, and the form
@@ -71,16 +81,18 @@ export function Connect({ state: live }: { state: AppState }) {
   const signIn = useMutation<void, ApiError, Try>({
     mutationKey: ['sign-in'],
     mutationFn: async (to) => {
+      await (to.by === 'saved' ? post('/connect-saved', { id: to.router.id, again: to.again, sure: to.sure }) : post('/connect', to.body))
       if (to.by === 'saved' && to.always) await post('/router/always', { id: to.router.id, on: true })
-      await (to.by === 'saved' ? post('/connect-saved', { id: to.router.id, again: to.again }) : post('/connect', to.body))
       if (location.hash.startsWith(href('connect'))) goBack()
       await refresh('/')
       // The page behind looks almost the same with the password as without it, so say that it worked.
       if (inUse && watched) toast.success(t('routers.now', { name: list([routerName(inUse)]) }))
     },
-    onError: (e, to) => { if (to.by === 'saved' && e.code === 'bad_credentials') { open(to.router.id); void refresh('/state') } },
+    onError: (e, to) => { if (to.by === 'saved' && ['bad_credentials', 'unsure'].includes(e.code)) { open(to.router.id); void refresh('/state') } },
   })
   const tried = signIn.variables, err = signIn.error
+  // Back on the phone leaves a question or a form without a word to it, and what went wrong there stays there.
+  useEffect(() => { if (!over) signIn.reset() }, [over])
   const tile = tried?.by === 'saved' && !tried.again && err && err.code !== 'bad_credentials' ? tried.router : null
   const trust = useAct(async () => { await post('/trust', { id: err?.detail?.id }); signIn.reset() })
   const why = err && (
@@ -111,35 +123,40 @@ export function Connect({ state: live }: { state: AppState }) {
     )
   }
 
-  if (auto?.code === 'unsure' && saved && at === null && !others) {
+  const back = over && over !== start ? () => closeDetail('connect') : inUse ? goBack : null
+  const goesBack = back && <Button variant="ghost" className="-ms-2.5 -mt-2 mb-2 h-11" onClick={() => { signIn.reset(); back() }}><ArrowLeft className="rtl:rotate-180" aria-hidden />{t('back')}</Button>
+
+  const doubt = inDoubt(state.routers, over, at === null && !others && auto?.code === 'unsure' ? auto.id : null, tried, err?.code)
+  if (doubt) {
+    const say = (always?: true) => signIn.mutate({ by: 'saved', router: doubt, again: true, sure: true, always })
     const spin = (always: boolean) => signIn.isPending && tried?.by === 'saved' && !!tried.always === always && <LoaderCircle className="animate-spin" aria-hidden />
     return (
       <Portal>
+        {goesBack}
         <h1>{t('connect.unsure')}</h1>
-        <p className="mt-2 text-muted-foreground [overflow-wrap:anywhere]">{t('connect.unsure.body', { name: list([routerName(saved)]) })}</p>
+        <p className="mt-2 text-muted-foreground [overflow-wrap:anywhere]">{t('connect.unsure.body', { name: list([routerName(doubt)]) })}</p>
         <div className="mt-6 flex flex-col gap-3">
-          <Button size="lg" className="h-11" disabled={signIn.isPending} onClick={() => signIn.mutate({ by: 'saved', router: saved, always: true })}>{spin(true)}{t('connect.unsure.always')}</Button>
-          <Button size="lg" variant="outline" className="h-11" disabled={signIn.isPending} onClick={() => signIn.mutate({ by: 'saved', router: saved })}>{spin(false)}{t('connect.unsure.once')}</Button>
+          <Button size="lg" className="h-11" disabled={signIn.isPending} onClick={() => say(true)}>{spin(true)}{t('connect.unsure.always')}</Button>
+          <Button size="lg" variant="outline" className="h-11" disabled={signIn.isPending} onClick={() => say()}>{spin(false)}{t('connect.unsure.once')}</Button>
         </div>
-        {why && <FieldError className="mt-4">{why}</FieldError>}
+        {why && err?.code !== 'unsure' && <FieldError className="mt-4">{why}</FieldError>}
         <p className="mt-4 text-sm text-muted-foreground">{t('connect.unsure.hint')}</p>
-        <Button variant="ghost" className="mt-4 -ms-2.5 h-11" disabled={signIn.isPending} onClick={() => { signIn.reset(); setOthers(true) }}>{t('connect.auto.other')}</Button>
+        <Button variant="ghost" className="mt-4 -ms-2.5 h-11" disabled={signIn.isPending} onClick={() => { signIn.reset(); setOthers(true); if (start) openDetail('connect', 'new'); else if (over) go('connect') }}>{t('connect.auto.other')}</Button>
       </Portal>
     )
   }
 
-  const back = over && over !== start ? () => closeDetail('connect') : inUse ? goBack : null
   // Under the password of the router here, the others are still one tap away. Over the list, going back shows them.
   const listed = at === null ? routers : over ? [] : routers.filter((r) => r.id !== at)
   const Title = at === null ? 'h1' : 'h2'
   return (
     <Portal>
-      {back && <Button variant="ghost" className="-ms-2.5 -mt-2 mb-2 h-11" onClick={() => { signIn.reset(); back() }}><ArrowLeft className="rtl:rotate-180" aria-hidden />{t('back')}</Button>}
+      {goesBack}
       {at !== null && <SignIn key={at} state={state} router={state.routers.find((r) => r.id === at)} asked={!!over || !!state.active} signIn={signIn} why={tile ? null : why} />}
       {listed.length > 0 && (
         <section className={cn(at !== null && 'mt-9')}>
           <Title>{t(here && at !== null ? 'routers.others' : 'routers.title')}</Title>
-          {(at === null || !here) && <p className="mt-1.5 text-muted-foreground" role="status">
+          {(at === null || !here) && !(state.active && !active) && <p className="mt-1.5 text-muted-foreground" role="status">
             {auto?.code && auto.code !== 'unsure' && !signIn.isPending && !err ? t('connect.auto.failed', { why: errorText({ code: auto.code } as ApiError, i) }) : here ? t('routers.on', { name: routerName(here) }) : t('routers.elsewhere')}
           </p>}
           <ul className="mt-4 divide-y border-y">
@@ -149,13 +166,13 @@ export function Connect({ state: live }: { state: AppState }) {
                 <li key={r.id}>
                   <button
                     type="button" disabled={signIn.isPending}
-                    onClick={() => { signIn.reset(); if (r.id === state.active && !isWatched(r)) goBack(); else if (r.saved && !r.refused && r.family !== 'any') signIn.mutate({ by: 'saved', router: r }); else open(r.id) }}
+                    onClick={() => { signIn.reset(); if (r.id === active && !isWatched(r)) goBack(); else if (r.saved && !r.refused && r.family !== 'any') signIn.mutate({ by: 'saved', router: r }); else open(r.id) }}
                     className="group -mx-3 flex min-h-16 w-[calc(100%+1.5rem)] items-center gap-3 rounded-md px-3 py-3 text-start transition-[background-color,scale] duration-150 hover:bg-accent active:scale-[0.99] disabled:pointer-events-none"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{routerName(r)}</span>
-                        {r.id === state.active ? <Badge variant="secondary">{t(isWatched(r) ? 'routers.using' : 'routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
+                        {r.id === active ? <Badge variant="secondary">{t(isWatched(r) ? 'routers.using' : 'routers.active')}</Badge> : r.here && r.id !== state.active && <Badge variant="outline">{t('routers.here')}</Badge>}
                       </span>
                       <span className="block text-sm text-muted-foreground">
                         <span className="ltr">{r.name ? `${r.model} · ${r.host}` : r.host}</span> · {r.refused ? t('routers.refused') : r.saved && r.family !== 'any' ? ago(r.last_used) : t('routers.unsaved')}
@@ -177,7 +194,7 @@ export function Connect({ state: live }: { state: AppState }) {
 
 /** The password of one router. The rest is found by itself and nearly always right, so it stays folded until someone has to change it. */
 function SignIn({ state, router, asked, signIn, why }: { state: AppState; router?: Saved; asked: boolean; signIn: UseMutationResult<void, ApiError, Try>; why: ReactNode }) {
-  const { t, list } = useI18n()
+  const { t, list } = useI18n(), active = useActive(state)
   // Follows the network until the owner types another address.
   const [typed, setTyped] = useState<string | null>(router?.host ?? null)
   const host = typed ?? state.gateway ?? '192.168.1.1'
@@ -219,7 +236,7 @@ function SignIn({ state, router, asked, signIn, why }: { state: AppState; router
   // "Add a router" on the Wi-Fi of one that is here already. Asking for its password again would look like being signed out.
   // Many homes use the same address, so another kind of router there is not it, and the owner can say so for the same kind.
   const mine = router || different ? undefined : state.routers.find((r) => r.here && r.host === host && r.family !== 'any' && (!found || found.family === r.family))
-  const signedIn = !!mine && mine.id === state.active && !isWatched(mine)
+  const signedIn = !!mine && mine.id === active && !isWatched(mine)
   const kept = router?.saved && router.family !== 'any' && router.host === host
   const model = found?.model ?? (router?.host === host ? router.model : undefined)
   const submit = (e: FormEvent) => { e.preventDefault(); if (mine) return; if (!password) return pw.current?.focus(); signIn.mutate({ by: 'form', body: { host, username, password, remember, name } }) }

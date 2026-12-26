@@ -6,7 +6,7 @@ import {
 } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { forgetProvider } from './isp.ts'
-import { hardwarePin, later, ownIps, ownName, PACE, realMacs, vouch, whenUnsure } from './os.ts'
+import { certain, hardwarePin, later, ownIps, ownName, PACE, placeOf, realMacs, vouch, whenUnsure } from './os.ts'
 import { forgetLogin, loadLogin, saveLogin } from './keychain.ts'
 
 export interface SavedRouter { id: string; host: string; family: string; model: string; name: string | null; pin: string | null; username: string | null; last_used: number; mac?: string | null }
@@ -86,11 +86,18 @@ export function watchedBefore<R extends Pick<SavedRouter, 'host' | 'family' | 'm
   return mac || !was?.mac ? was : undefined
 }
 
+/** Its password goes out only when this is certainly the owner's router, or when they say so. */
+const sureOf = async (r: SavedRouter) => {
+  if (!(await certain(r, setting.get(`always:${r.id}`, false)))) throw new RouterError('unsure', 'This may be another router at the same address.', { id: r.id, name: r.name ?? r.model })
+}
+
 class Session {
   #turn: Promise<unknown> = Promise.resolve()
   #connecting: { key: string; done: Promise<Snapshot | null> } | null = null
   driver: Driver | null = null
   router: SavedRouter | null = null
+  /** The network this sign-in was made on, null when it did not say. Undefined before the first sign-in. */
+  #place?: string | null
   snapshot: Snapshot | null = null
   /** When the last good reading began, on a clock that never jumps. */
   readAt = 0
@@ -115,12 +122,18 @@ class Session {
 
   /**
    * Another home can have another router at the same address. A driver signs in again by itself when it has to, so it is
-   * asked nothing once a different router answers there: this one's password would go to it.
+   * asked nothing once a different router answers there: this one's password would go to it. A router that does not say
+   * which one it is counts as the same until the network changes.
    */
   async #still() {
     const r = this.router
-    const now = r?.mac ? await this.hardware(r.host) : null
-    if (now && now !== `mac:${r!.mac}`) throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: r!.id, name: r!.name ?? r!.model })
+    if (!r) return
+    const now = r.mac ? await this.hardware(r.host) : null
+    if (now && now !== `mac:${r.mac}`) throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: r.id, name: r.name ?? r.model })
+    const place = now ? null : await placeOf(r.host)
+    if (!place || place === this.#place) return
+    if (this.#place !== undefined) await sureOf(r)
+    this.#place = place
   }
 
   get connecting() { return !!this.#connecting }
@@ -132,11 +145,11 @@ class Session {
    * A second tap while the first sign-in is still running shares it: each extra try could cost one of the router's three.
    * Another router, or another password, waits its turn instead of being answered with the first one's result.
    */
-  async connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string } = {}): Promise<Snapshot | null> {
-    const key = JSON.stringify([host, creds?.username, creds?.password, as.id])
+  async connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string; sure?: boolean } = {}): Promise<Snapshot | null> {
+    const key = JSON.stringify([host, creds?.username, creds?.password, as.id, as.sure])
     while (this.#connecting && this.#connecting.key !== key) await this.#connecting.done.catch(() => {})
     // Bawaba was about to sign in by itself, and the owner was quicker.
-    if (as.id && this.router?.id === as.id && this.snapshot && !this.snapshot.error) return this.snapshot
+    if (as.id && !as.sure && this.router?.id === as.id && this.snapshot && !this.snapshot.error) return this.snapshot
     this.#connecting ??= { key, done: this.#connect(host, creds, remember, as).finally(() => { this.#connecting = null }) }
     return this.#connecting.done
   }
@@ -165,8 +178,10 @@ class Session {
   }
 
   /** Without `creds` Bawaba only watches from this Mac, and nothing on the router is read or changed. */
-  async #connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string }) {
+  async #connect(host: string, creds: Credentials | null, remember: boolean, as: { id?: string; name?: string; sure?: boolean }) {
     const { found, cannot, hardware, mac, known } = await this.locate(host, !creds, as.id)
+    if (creds?.known && known && !as.sure) await sureOf(known)
+    const place = await placeOf(host)
     const id = known?.id ?? `${found.family}@${host}${mac ? `#${mac}` : ''}`
     let pin = known?.pin ?? undefined
     pin = creds ? pinFor(pin, found.secure, hardware ?? whenUnsure(pin)) : hardware ?? undefined
@@ -174,7 +189,8 @@ class Session {
     const driver = createDriver(found.family, http)
     try {
       if (creds) await this.turn(() => driver.login(creds), false)
-      if (creds) await vouch(id)
+      // One that is not saved says nothing about the network the saved one belongs to.
+      if (creds && (remember || creds.known)) await vouch(id)
     } catch (e) {
       logEvent(id, 'login_failed', { code: (e as RouterError).code ?? 'error' })
       if (known && (e as RouterError).code === 'cert_changed') (e as RouterError).detail.id = known.id
@@ -198,6 +214,7 @@ class Session {
     if (cannot !== undefined) setting.set(`unsupported:${id}`, cannot)
     this.driver = driver
     this.router = routerRow(id)!
+    this.#place = place
     this.#last = null
     this.#tick = 0
     this.signedOut = false
@@ -213,14 +230,17 @@ class Session {
     return this.snapshot
   }
 
-  /** A refused password is kept but never sent again by itself: three misses lock the router. `again` is the owner asking for it. */
-  async connectSaved(id: string, again = false) {
+  /**
+   * A refused password is kept but never sent again by itself: three misses lock the router. `again` is the owner asking
+   * for it, and `sure` is their word that this router is theirs.
+   */
+  async connectSaved(id: string, again = false, sure = false) {
     const r = routerRow(id)
     if (r?.family === 'any') return this.connect(r.host, null, false, { id })
     const creds = r && (await loadLogin(id))
     if (!r || !creds || (!again && refused(id))) throw new RouterError('bad_credentials', 'No saved login for this router.', { noLogin: true })
     try {
-      return await this.connect(r.host, { ...creds, known: true }, false, { id })
+      return await this.connect(r.host, { ...creds, known: true }, false, { id, sure })
     } catch (e) {
       // A refusal the router did not count as a miss means another admin was signed in, so the password stays.
       if ((e as RouterError).code === 'bad_credentials' && (e as RouterError).detail.counted !== false) setting.set(`refused:${id}`, true)
