@@ -22,6 +22,13 @@ test('a reading that is not known leaves no empty row, and a zero stays', async 
   assert.match(html, /IP.*192\.168\.1\.28.*Errors.*>0</)
 })
 
+test('an address keeps every character, and a narrow row breaks it only between two numbers', async () => {
+  const { DeviceName } = await load('components/device.tsx')
+  const row = (ip: string) => draw(h(DeviceName, { device: { name: 'TV', hostname: '', ip, mac: '', band: 'unknown', online: true, blockedBy: [] } })).match(/class="ltr">(.*?)<\/span>/)![1]!
+  assert.equal(row('192.168.1.204'), '192.<wbr/>168.<wbr/>1.<wbr/>204<wbr/>')
+  assert.equal(row('fe80::1').replaceAll('<wbr/>', ''), 'fe80::1')
+})
+
 test('a router watched without a password never says "Signed in"', async () => {
   const { RouterList } = await load('components/routers.tsx')
   const list = (family: string) => draw(h(RouterList, { lost: false, state: { active: 'r', routers: [{ id: 'r', host: '192.168.1.1', family, model: 'DN8245V-56', name: null, here: true, saved: true, last_used: Date.now() }] } }))
@@ -77,6 +84,51 @@ test('a saved password that waits for the owner’s word is one tap away, with n
   const page = draw(h(Connect, { state: { active: null, gateway: '192.168.1.1', auto: { id: 'r', trying: false, code: 'unsure' }, settings: {}, routers: [router] } }))
   assert.match(page, /Is this your own Wi-Fi\?.*Home.*always sign in here.*only this time/)
   assert.doesNotMatch(page, /id="pw"|<li/)
+  // From any other page the question has its own address. A refused password has nothing to ask about.
+  const opened = (state: object) => {
+    location.hash = '#/connect/r'
+    try { return draw(h(Connect, { state: { active: 'r', gateway: '192.168.1.1', auto: null, settings: {}, routers: [{ ...router, ...state }] } })) } finally { location.hash = '' }
+  }
+  assert.match(opened({}), />Back<.*Is this your own Wi-Fi\?/)
+  assert.match(opened({ refused: true }), /id="pw"/)
+  assert.match(opened({ saved: false }), /id="pw"/)
+})
+
+test('a session that waits for the owner’s word shows a way to give it', async () => {
+  const { contact } = await load('components/bits.tsx')
+  assert.equal(contact({ code: 'unsure' }), 'connect.unsure')
+  const { Home } = await load('pages/home.tsx')
+  const home = (code: string) => draw(h(Home, { state: { active: 'r', routers: [], settings: {} }, snapshot: { at: Date.now(), router: { model: 'M', host: '192.168.1.1' }, devices: [], error: { code, message: '' } } }))
+  Object.assign(globalThis, { window: globalThis })
+  try {
+    assert.match(home('unsure'), /Is this your own Wi-Fi\?.*Sign in again</)
+    assert.doesNotMatch(home('unreachable'), /Sign in again</)
+  } finally { delete (globalThis as { window?: unknown }).window }
+})
+
+test('the question about the Wi-Fi never takes the place of a sign-in that is under way', async () => {
+  const { inDoubt } = await load('pages/connect.tsx')
+  const r = { id: 'r', family: 'zte', saved: true, refused: false }, asks = (tried?: object, code?: string) => !!inDoubt([r], 'r', null, tried, code)
+  assert.ok(asks(), 'opened to ask')
+  assert.ok(asks({ by: 'saved', router: r, again: true, sure: true }), 'the answer is on its way')
+  assert.ok(asks({ by: 'saved', router: r }, 'unsure'))
+  assert.ok(!asks({ by: 'saved', router: r, again: true, sure: true }, 'bad_credentials'), 'refused, so the form is next')
+  assert.ok(!asks({ by: 'form', body: {} }), 'the typed password is on its way')
+  assert.ok(!asks({ by: 'saved', router: r, again: true }), 'the saved one once more')
+})
+
+test('a router that waits for the owner’s word is not "Signed in" on any list', async () => {
+  const { push } = await load('lib/api.ts'), { RouterList } = await load('components/routers.tsx'), { Connect } = await load('pages/connect.tsx')
+  const router = { id: 'r', host: '192.168.1.1', family: 'huawei-ont', model: 'DN8245V-56', name: null, here: true, saved: true, refused: false, last_used: Date.now() }
+  const state = { active: 'r', gateway: '192.168.1.1', auto: null, routers: [router] }
+  const lists = () => [draw(h(RouterList, { lost: true, state })), draw(h(Connect, { state }))]
+  for (const html of lists()) assert.match(html, /Signed in</)
+  push('snapshot', { error: { code: 'unsure', message: '' }, devices: [] })
+  try {
+    const [settings, connect] = lists()
+    for (const html of [settings!, connect!]) assert.doesNotMatch(html, /Signed in<|You are here|is on DN8245V/)
+    assert.match(settings!, /Sign in</)
+  } finally { push('snapshot', null) }
 })
 
 test('a router watched without a password always has a way to type it', async () => {

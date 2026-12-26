@@ -1,5 +1,5 @@
 import { Camera, ChevronDown, Gamepad2, Laptop, MonitorSmartphone, Printer, Smartphone, Speaker, Tablet, Tv, type LucideIcon } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
+import { Fragment, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { cn } from 'cn'
 import { Facts, SignalBars, useAct } from './bits.tsx'
 import { NeedsPassword } from './routers.tsx'
@@ -25,6 +25,9 @@ const KIND: [RegExp, LucideIcon][] = [
 const iconFor = (d: DeviceView) => KIND.find(([r]) => r.test(`${d.name} ${d.hostname}`))?.[1] ?? MonitorSmartphone
 export const useNameOf = () => { const { t } = useI18n(); return (d: Pick<DeviceView, 'name'>) => d.name || t('dev.unnamed') }
 
+/** On a narrow row an address breaks after a dot or a colon, never inside a number. */
+const Address = ({ of }: { of: string }) => <span className="ltr">{of.match(/[^.:]*[.:]|[^.:]+/g)?.map((part, i) => <Fragment key={i}>{part}<wbr /></Fragment>)}</span>
+
 export function DeviceName({ device: d, onOpen }: { device: DeviceView; onOpen?: () => void }) {
   const { t } = useI18n()
   const name = useNameOf()(d)
@@ -35,12 +38,12 @@ export function DeviceName({ device: d, onOpen }: { device: DeviceView; onOpen?:
       <span className={cn('grid size-9 shrink-0 place-items-center rounded-md', d.isNew ? 'bg-brass text-card' : d.online ? 'bg-secondary' : 'bg-secondary/50 text-muted-foreground')}><Icon className="size-4.5" strokeWidth={1.75} /></span>
       <span className="min-w-0">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-          <span className={cn('min-w-0 truncate font-medium', onOpen && 'group-hover:underline')} title={name}>{name}</span>
+          <span dir="auto" className={cn('min-w-0 truncate font-medium', onOpen && 'group-hover:underline')} title={name}>{name}</span>
           {isMine(d) && <Badge variant="outline" className="shrink-0">{t(d.isSelf ? 'dev.self' : 'dev.self.phone')}</Badge>}
           {d.isNew && <Badge className="shrink-0">{t('dev.new')}</Badge>}
         </span>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm wrap-anywhere text-muted-foreground *:min-w-0">
-          <span className="ltr">{d.ip || d.mac}</span>
+          <Address of={d.ip || d.mac} />
           {d.band !== 'unknown' && <span>{t(`dev.band.${d.band}`)}</span>}
           {!!d.limitDownMbps && <span>{t('dev.limited', { n: d.limitDownMbps })}</span>}
         </span>

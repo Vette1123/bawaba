@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { post, refresh, useGet, type ApiError, type AppState } from '@/lib/api'
+import { post, refresh, useGet, useLive, type ApiError, type AppState } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import type { Key } from '@/lib/dict'
 import { AWAY } from '@/lib/pwa'
@@ -17,14 +17,29 @@ import { askPassword, go, openDetail } from '@/lib/route'
 export type Saved = AppState['routers'][number]
 export const routerName = (r: { name: string | null; model: string }) => r.name ?? r.model
 
-/** Moves Bawaba to another saved router. */
+/** Moves Bawaba to another saved router. For one that does not say which it is, the sign-in page first asks whether it is theirs. */
 export function useSwitch() {
   const { t } = useI18n()
-  return useAct(async (r: Saved) => { await post('/connect-saved', { id: r.id }); await refresh('/') }, (r) => (r.family === 'any' ? t('e.watching') : t('routers.now', { name: routerName(r) })))
+  return useAct(async (r: Saved) => {
+    try { await post('/connect-saved', { id: r.id }) } catch (e) {
+      if ((e as ApiError).code !== 'unsure') throw e
+      askPassword(r.id)
+      return 'asked'
+    }
+    await refresh('/')
+  }, (r, asked) => {
+    if (asked) return
+    return r.family === 'any' ? t('e.watching') : t('routers.now', { name: routerName(r) })
+  })
 }
 
 /** In use without its password, whether Bawaba has that password or not. */
 export const isWatched = (r: Saved) => r.family === 'any' || !!r.watching
+
+/** The router in use. None while Bawaba waits for the owner to say whether the Wi-Fi this phone just joined is theirs. */
+export function useActive(state: AppState) {
+  return useLive('snapshot')?.error?.code === 'unsure' ? null : state.active
+}
 
 /** Only watched: `password` when typing it would change that, `unsupported` when Bawaba cannot sign in to this model. */
 export function useWatching() {
@@ -68,7 +83,7 @@ export function NeedsPassword({ what }: { what: 'wifi' | 'dev' | 'rt' }) {
 export function RouterSwitcher({ state, onGo, children, className }: { state: AppState; onGo?: () => void; children: ReactNode; className?: string }) {
   const { t } = useI18n()
   const watching = useWatching() === 'password', enter = useEnter()
-  const move = useSwitch()
+  const move = useSwitch(), active = useActive(state)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className={cn('group flex w-full min-w-0 items-center gap-3 rounded-sm text-start', className)} disabled={move.isPending}>
@@ -78,11 +93,11 @@ export function RouterSwitcher({ state, onGo, children, className }: { state: Ap
       <DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
         <DropdownMenuLabel>{t('routers.title')}</DropdownMenuLabel>
         {state.routers.map((r) => (
-          <DropdownMenuItem key={r.id} className="min-h-11 gap-3" onSelect={() => { if (r.id !== state.active) move.mutate(r, { onSuccess: onGo }) }}>
-            <Check className={r.id === state.active ? '' : 'invisible'} aria-hidden />
+          <DropdownMenuItem key={r.id} className="min-h-11 gap-3" onSelect={() => { if (r.id !== active) move.mutate(r, { onSuccess: onGo }) }}>
+            <Check className={r.id === active ? '' : 'invisible'} aria-hidden />
             <span className="min-w-0 flex-1">
-              <span className="block truncate rtl:text-right" dir="auto">{routerName(r)}{r.id === state.active && <span className="sr-only"> ({t(isWatched(r) ? 'routers.using' : 'routers.active')})</span>}</span>
-              <span className="block truncate text-xs text-muted-foreground">{r.here ? t('routers.here') : <span className="ltr">{r.host}</span>}</span>
+              <span className="block truncate rtl:text-right" dir="auto">{routerName(r)}{r.id === active && <span className="sr-only"> ({t(isWatched(r) ? 'routers.using' : 'routers.active')})</span>}</span>
+              <span className="block truncate text-xs text-muted-foreground">{r.here && (active || r.id !== state.active) ? t('routers.here') : <span className="ltr">{r.host}</span>}</span>
             </span>
           </DropdownMenuItem>
         ))}
@@ -150,7 +165,7 @@ function Login({ router, onClose }: { router: Saved; onClose: () => void }) {
 /** Every saved router with all that can be done to it. */
 export function RouterList({ state, lost }: { state: AppState; lost: boolean }) {
   const { t, ago } = useI18n()
-  const move = useSwitch()
+  const move = useSwitch(), active = useActive(state)
   const [open, setOpen] = useState<{ what: 'rename' | 'login' | 'forget'; router: Saved } | null>(null)
   const close = () => setOpen(null)
   const forget = useAct(async (id: string) => { await post('/forget', { id }); await refresh('/state') })
@@ -163,7 +178,7 @@ export function RouterList({ state, lost }: { state: AppState; lost: boolean }) 
             <div className="min-w-0 flex-1 basis-56">
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span dir="auto" className="min-w-0 font-medium [overflow-wrap:anywhere]">{routerName(r)}</span>
-                {r.id === state.active ? <Badge variant="secondary">{t(isWatched(r) ? 'routers.using' : 'routers.active')}</Badge> : r.here && <Badge variant="outline">{t('routers.here')}</Badge>}
+                {r.id === active ? <Badge variant="secondary">{t(isWatched(r) ? 'routers.using' : 'routers.active')}</Badge> : r.here && r.id !== state.active && <Badge variant="outline">{t('routers.here')}</Badge>}
               </p>
               <p className="text-sm text-muted-foreground">
                 <span className="ltr">{r.name ? `${r.model} · ${r.host}` : r.host}</span> · {t(r.family === 'any' ? 'routers.watch' : r.refused ? 'routers.refused' : r.saved ? 'routers.saved' : 'routers.unsaved')} · {ago(r.last_used)}
@@ -171,7 +186,7 @@ export function RouterList({ state, lost }: { state: AppState; lost: boolean }) 
             </div>
             <div className="ms-auto flex shrink-0 items-center gap-1">
               {r.here && (r.family === 'any' || (r.watching && (!r.saved || r.refused))) && !r.unsupported && <Button variant="outline" size="sm" onClick={() => askPassword(r.id)}>{t('connect.go')}</Button>}
-              {(r.id !== state.active || r.watching) && r.saved && !r.refused && r.family !== 'any' && <Button variant="outline" size="sm" disabled={move.isPending} onClick={() => move.mutate(r)}>{t('connect.go')}</Button>}
+              {(r.id !== active || r.watching) && r.saved && !r.refused && r.family !== 'any' && <Button variant="outline" size="sm" disabled={move.isPending} onClick={() => move.mutate(r)}>{t('connect.go')}</Button>}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" aria-label={t('routers.more', { name: routerName(r) })}><MoreHorizontal /></Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">

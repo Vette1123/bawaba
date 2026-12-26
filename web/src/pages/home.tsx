@@ -11,7 +11,7 @@ import { lineState, typicalMs } from '@/lib/gate'
 import { useI18n } from '@/lib/i18n'
 import { useTrail } from '@/lib/live'
 import { AWAY } from '@/lib/pwa'
-import { href } from '@/lib/route'
+import { askPassword, href } from '@/lib/route'
 import { useCheckup } from './assistant.tsx'
 import { useFloat } from './mini.tsx'
 
@@ -50,6 +50,7 @@ export function Home({ state: app, snapshot: s }: ViewProps) {
   const float = useFloat()
   const signIn = useAct(async () => {
     const r = app.routers.find((x) => x.id === app.active)
+    if (s?.error?.code === 'unsure') return askPassword(r?.id)
     // The router only ended the session. With the password saved, one tap is enough.
     try { await (s?.error?.code === 'expired' && r?.saved && !r.refused ? post('/connect-saved', { id: r.id }) : post('/disconnect')) } finally { await refresh('/state') }
   })
@@ -66,7 +67,7 @@ export function Home({ state: app, snapshot: s }: ViewProps) {
           <div>
             <h1 className="text-[1.85rem]">{t(s?.error ? contact(s.error) : `home.${state}`)}</h1>
             <p className="mt-1 text-muted-foreground">{t('home.gate')}</p>
-            {s?.error && contact(s.error) === 'home.router_signin' && (AWAY
+            {s?.error && ['home.router_signin', 'connect.unsure'].includes(contact(s.error)) && (AWAY
               ? <p className="mt-3">{t('home.signin.away')}</p>
               : <Button className="mt-3" disabled={signIn.isPending} onClick={() => signIn.mutate()}>{t('home.signin')}</Button>)}
           </div>

@@ -71,7 +71,7 @@ export const auto = autoSignIn({
     return { ip, mac: (ip && (await hardwarePin(ip))?.slice(4)) || null, place: ip && (await placeOf(ip)) }
   },
   saved: savedRouters,
-  current: () => session.router && { id: session.router.id, gone: ['unreachable', 'elsewhere'].includes(session.snapshot?.error?.code ?? '') },
+  current: () => session.router && { id: session.router.id, gone: ['unreachable', 'elsewhere', 'unsure'].includes(session.snapshot?.error?.code ?? '') },
   signedOut: () => session.signedOut || session.connecting,
   signIn: async (id) => {
     const all = savedRouters(), r = all.find((x) => x.id === id), other = r && r.family !== 'any' ? otherEntry(all, r) : undefined

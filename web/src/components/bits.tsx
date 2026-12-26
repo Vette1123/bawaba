@@ -18,9 +18,9 @@ export const errorText = (e: unknown, { t, has }: Pick<I18n, 't' | 'has'>) => {
   return has(why) ? t(why, detail as Params) : has(key) ? t(key, detail as Params) : message
 }
 
+const LOST = { session_busy: 'home.router_busy', unsure: 'connect.unsure', bad_credentials: 'home.router_signin', expired: 'home.router_signin', locked: 'home.router_signin' } as const
 /** What the lost contact really means: someone else's turn, a sign-in that ended, or a router that is not there. */
-export const contact = (e: { code: string }) =>
-  e.code === 'session_busy' ? 'home.router_busy' : ['bad_credentials', 'expired', 'locked'].includes(e.code) ? 'home.router_signin' : 'home.router_error'
+export const contact = (e: { code: string }) => LOST[e.code as keyof typeof LOST] ?? 'home.router_error'
 
 /** Runs one change, tells the user how it went, and keeps the button busy meanwhile. */
 export function useAct<A = void, R = unknown>(fn: (a: A) => Promise<R>, done?: string | ((a: A, r: R) => string | undefined)) {

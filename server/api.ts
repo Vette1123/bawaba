@@ -69,7 +69,7 @@ export const api: Record<string, Handler> = {
     const creds = a.watch === true ? null : { username: text(a.username, 'Username', 64), password: str(a.password, 'Password') }
     return session.connect(host, creds, a.remember !== false, { name: str(a.name ?? '', 'Name', 40).trim() })
   },
-  'POST /connect-saved': (a) => session.connectSaved(text(a.id, 'Router'), a.again === true),
+  'POST /connect-saved': (a) => session.connectSaved(text(a.id, 'Router'), a.again === true, a.sure === true),
   // Always signs out. `left` names whoever the router would not let go of. Their record stays, so Devices still shows it after the next sign-in.
   'POST /disconnect': () => leave(async (left) => { await session.disconnect(); session.signedOut = true; return { left: left.map((d) => d.name) } }),
   'POST /forget': async (a) => {
