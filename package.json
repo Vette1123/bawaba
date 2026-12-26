@@ -1,6 +1,6 @@
 {
   "name": "bawaba",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "Control panel for home routers in Egypt, from Huawei, ZTE, TP-Link, Tenda and more: block, pause and limit devices, find the fastest DNS on your line, fix slow Wi-Fi, use it from your phone, and let Claude debug it over MCP.",
   "license": "MIT",
   "author": "Mohamed Gado (https://www.mohamedgado.com)",
