@@ -327,7 +327,9 @@ test('one router is one entry, signed in or not, and what is done to it goes for
   use(null)
   await post('/router/rename', { id: 'real', name: 'Flat' })
   assert.deepEqual(savedRouters().map((r) => [r.id, r.name]), [['hotel', null], ['seen', 'Flat'], ['real', 'Flat']])
+  setting.set('report:real', { at: 1, score: 100, findings: [] })
   await post('/forget', { id: 'real' })
+  assert.equal(setting.get('report:real', null), null, 'its checkup goes too')
   assert.deepEqual(savedRouters().map((r) => r.id), ['hotel'])
 })
 

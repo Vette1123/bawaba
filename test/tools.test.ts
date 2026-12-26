@@ -11,6 +11,21 @@ process.env.BAWABA_DATA = mkdtempSync(join(tmpdir(), 'bawaba-'))
 const { inWindow } = await import('../server/access.ts')
 const { call, privateIp, validIps } = await import('../server/calls.ts')
 const { session } = await import('../server/session.ts')
+const { setting } = await import('../server/db.ts')
+const { dismiss, lastReport } = await import('../server/assistant.ts')
+
+test('a checkup outlives a restart, and belongs to its router', () => {
+  const finding = (key: string) => ({ id: 'wps_on', key, area: 'security', level: 'warn', data: {} })
+  setting.set('report:r', { at: 5, score: 50, findings: [finding('a'), finding('b')] })
+  session.router = { id: 'r' } as never
+  try {
+    assert.equal(lastReport()?.at, 5)
+    dismiss('a', true)
+    assert.deepEqual(setting.get<{ findings: { key: string }[] } | null>('report:r', null)?.findings.map((f) => f.key), ['b'])
+    session.router = { id: 'other' } as never
+    assert.equal(lastReport(), null)
+  } finally { session.router = null; dismiss('a', false) }
+})
 
 test('parsePing reads macOS output and treats silence as total loss', () => {
   const out = '5 packets transmitted, 4 packets received, 20.0% packet loss\nround-trip min/avg/max/stddev = 1.1/2.2/3.3/0.4 ms\n'

@@ -131,6 +131,21 @@ test('a router that waits for the owner’s word is not "Signed in" on any list'
   } finally { push('snapshot', null) }
 })
 
+test('a page that failed asks again when contact is back or the owner is asked, never after a refused password', async () => {
+  const { push } = await load('lib/api.ts'), { QueryObserver } = await import('@tanstack/react-query')
+  let tries = 0
+  const stop = new QueryObserver(queryClient, { queryKey: ['call:wifi'], queryFn: async () => { tries++; throw new Error('down') } }).subscribe(() => {})
+  const after = async (code?: string) => { push('snapshot', { error: code && { code, message: '' }, devices: [] }); await new Promise((r) => setTimeout(r, 20)); return tries }
+  try {
+    assert.equal(await after('unreachable'), 1)
+    assert.equal(await after('bad_credentials'), 1)
+    assert.equal(await after('unsure'), 2)
+    assert.equal(await after('unsure'), 2, 'every later reading says the same')
+    assert.equal(await after(), 3)
+    assert.equal(await after(), 3)
+  } finally { stop(); queryClient.clear(); push('snapshot', null) }
+})
+
 test('a router watched without a password always has a way to type it', async () => {
   const { Connect } = await load('pages/connect.tsx')
   const { NeedsPassword } = await load('components/routers.tsx')
