@@ -77,8 +77,14 @@ type Events = { phone: Phone; fresh: string | null; snapshot: Snapshot | null; c
 const state: Partial<Events> = {}
 const subs = new Set<() => void>()
 export function push<K extends keyof Events>(type: K, data: Events[K]) {
+  const before = state.snapshot?.error?.code
   state[type] = data
-  if (type === 'snapshot') track(data as Snapshot | null)
+  if (type === 'snapshot') {
+    track(data as Snapshot | null)
+    // Contact is back, or Bawaba waits for the owner: a page that failed asks again. Never after a refused password, each try counts.
+    const now = state.snapshot?.error?.code
+    if (now !== before && (!now || now === 'unsure')) void queryClient.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' })
+  }
   if (type === 'report') void refresh('/assistant')
   for (const s of subs) s()
 }

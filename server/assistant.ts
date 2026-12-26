@@ -18,9 +18,19 @@ const OLD_GOAL: Record<string, DnsFilter[]> = { secure: ['malware'], family: ['a
 export const dnsFilters = () => setting.get<DnsFilter[]>('dnsFilters', OLD_GOAL[setting.get('dnsGoal', '')] ?? [])
 
 export interface Report { at: number; score: number; findings: Finding[]; dns?: DnsResult[] }
-let report: Report | null = null
-let reportFor: string | null = null
-export const lastReport = () => (reportFor === session.router?.id ? report : null)
+/** On disk, because Android ends the app whenever it likes, and a network that was checked must not read as never checked. */
+export const lastReport = (id = session.router?.id) => (id ? setting.get<Report | null>(`report:${id}`, null) : null)
+function keep(id: string, report: Report) {
+  setting.set(`report:${id}`, report)
+  if (id === session.router?.id) emit('report', report)
+}
+/** What was dealt with leaves the last report, and its score follows. */
+function settled(id: string | undefined, key: string) {
+  const report = lastReport(id)
+  if (!id || !report) return
+  const findings = report.findings.filter((f) => f.key !== key)
+  keep(id, { ...report, findings, score: healthScore(findings) })
+}
 let busy: Promise<Report> | null = null
 
 const dismissed = () => new Set(setting.get<string[]>('dismissed', []))
@@ -29,7 +39,7 @@ export function dismiss(key: string, on: boolean) {
   if (on) s.add(key)
   else s.delete(key)
   setting.set('dismissed', [...s].slice(-200))
-  if (report && on) { report = { ...report, findings: report.findings.filter((f) => f.key !== key) }; report.score = healthScore(report.findings); emit('report', report) }
+  if (on) settled(session.router?.id, key)
 }
 
 export async function benchmarkDns(onResult: (r: DnsResult, done: number, total: number) => void = () => {}): Promise<DnsResult[]> {
@@ -72,11 +82,10 @@ async function run(): Promise<Report> {
     signal, neighbors, dns, dnsIntercepted, check, mtu, cgnat: behindCgnat(s.wan?.ip, pub?.ip), outages24h: outages,
     speed: speed && Date.now() - speed.at < 86_400_000 ? speed.data : null,
   } satisfies Context).filter((f) => !hidden.has(f.key))
-  report = { at: Date.now(), findings, score: healthScore(findings), dns }
-  reportFor = router.id
+  const report: Report = { at: Date.now(), findings, score: healthScore(findings), dns }
   setting.set(`checked:${router.id}`, report.at)
   emit('checkup', { step: null })
-  emit('report', report)
+  keep(router.id, report)
   return report
 }
 
@@ -120,8 +129,8 @@ async function healthy(a: Action): Promise<boolean> {
 }
 
 export async function apply(key: string, by: By) {
-  const f = report?.findings.find((x) => x.key === key)
-  if (!f?.action || reportFor !== session.router?.id) throw new RouterError('invalid', 'That recommendation is out of date. Run the checkup again.')
+  const f = lastReport()?.findings.find((x) => x.key === key)
+  if (!f?.action) throw new RouterError('invalid', 'That recommendation is out of date. Run the checkup again.')
   const { router } = session.need()
   const a = f.action
   // Never point a whole house at a server that is not answering.
@@ -134,7 +143,7 @@ export async function apply(key: string, by: By) {
   }
   db.prepare('INSERT INTO actions (router, at, finding, by, data, undo, result) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(router.id, Date.now(), f.id, by, JSON.stringify(f.data), undo && result === 'applied' ? JSON.stringify(undo) : null, result)
-  if (report) { report = { ...report, findings: report.findings.filter((x) => x.key !== key) }; report.score = healthScore(report.findings); emit('report', report) }
+  settled(router.id, key)
   if (by === 'assistant') notify(result === 'applied' ? 'improved' : 'undone', {}, 'assistant')
   return { result }
 }

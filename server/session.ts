@@ -261,7 +261,7 @@ class Session {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
     for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
-    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'unsupported', 'always', 'last']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
+    for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'unsupported', 'always', 'last', 'report']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }
 
