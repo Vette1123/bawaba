@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import http from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { RouterHttp } from '../server/drivers/http.ts'
-import { zte } from '../server/drivers/zte.ts'
+import { zte, type Zte } from '../server/drivers/zte.ts'
+import { comesBack } from './comes-back.ts'
+import { fakeH168n, LIBRARY, sha, TIMEOUT, xml } from './fake-zte.ts'
 
-const sha = (s: string) => createHash('sha256').update(s).digest('hex')
-const xml = (objs: Record<string, Record<string, string>[]>, error = 'SUCC') =>
-  `<ajax_response_xml_root><IF_ERRORSTR>${error}</IF_ERRORSTR>${Object.entries(objs).map(([id, list]) =>
-    `<${id}>${list.map((r) => `<Instance>${Object.entries(r).map(([k, v]) => `<ParaName>${k}</ParaName><ParaValue>${v}</ParaValue>`).join('')}</Instance>`).join('')}</${id}>`,
-  ).join('')}</ajax_response_xml_root>`
 const login = (extra = '') => `<title>ZXHN H188A</title><input id="Frm_Username">${extra}<script>addParameter("_sessionTOKEN", "111")</script>`
 
 async function fake(t: TestContext, opts: { locked?: number; ignoreWrites?: boolean } = {}) {
@@ -103,4 +99,170 @@ test('a write the router does not keep is rejected', async (t) => {
   const { driver } = await fake(t, { ignoreWrites: true })
   await driver.login(creds)
   await assert.rejects(driver.setLan!({ dns: ['1.1.1.1'] }), { code: 'rejected' })
+})
+
+test('a router that was away or restarted is signed in to again', async (t) => {
+  const { driver } = await fake(t)
+  await driver.login(creds)
+  await comesBack(driver, [{ text: '<input id="Frm_Username">' }, { text: '<input id="Frm_Username">' }])
+})
+
+// ---- a ZXHN H168N V3.1
+
+async function h168n(t: TestContext) {
+  const { s, server } = fakeH168n()
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => server.close())
+  const { port } = server.address() as { port: number }
+  const open = () => zte.create(new RouterHttp('127.0.0.1', { secure: false, port }))
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  return { s, open, driver: open() }
+}
+
+test('H168N: the model is read from a title written in codes', async (t) => {
+  const { driver } = await h168n(t)
+  const landing = await (driver as Zte).http.request('/')
+  assert.equal(await zte.detect(landing, async () => null), 'ZXHN H168N V3.1')
+})
+
+test('H168N: the word SessionTimeout in a page of its own does not sign Bawaba out', async (t) => {
+  const { s, driver } = await h168n(t)
+  await driver.login(creds)
+  assert.equal((await driver.devices()).length, 1)
+  assert.equal((await driver.info()).model, 'ZXHN H168N V3.1')
+  assert.equal(s.logins, 1)
+})
+
+test('H168N: a page this model does not open is no reason to refuse the sign-in', async (t) => {
+  const { s, driver } = await h168n(t)
+  s.lacks = 'Localnet_LocalnetStatusAd'
+  await driver.login(creds)
+  assert.equal((await driver.info()).model, 'ZXHN H168N V3.1')
+  assert.equal(s.logins, 1)
+})
+
+test('H168N: a session the router ended is opened again, without asking', async (t) => {
+  const { s, driver } = await h168n(t)
+  await driver.login(creds)
+  s.seat = ''
+  assert.equal((await driver.devices()).length, 1)
+  assert.equal(s.logins, 2)
+})
+
+test('H168N: a router that went away during the new sign-in is signed in to when it is back', async (t) => {
+  const { s, driver } = await h168n(t)
+  await driver.login(creds)
+  s.seat = ''
+  s.leaves = true
+  await assert.rejects(driver.devices(), { code: 'unreachable' })
+  s.away = false
+  assert.equal((await driver.devices()).length, 1)
+})
+
+test('H168N: with someone else in the one seat, Bawaba asks every two minutes and then comes back', async (t) => {
+  const { s, driver } = await h168n(t)
+  await driver.login(creds)
+  s.seat = 'someone'
+  for (let i = 0; i < 5; i++) await assert.rejects(driver.devices(), { code: 'session_busy' })
+  assert.equal(s.logins, 2)
+  s.seat = ''
+  t.mock.timers.tick(121_000)
+  assert.equal((await driver.devices()).length, 1)
+})
+
+test('H168N: a page this router does not have is not an ended session', async (t) => {
+  const { s, driver } = await h168n(t)
+  await driver.login(creds)
+  await assert.rejects(driver.line!(), { code: 'unsupported' })
+  assert.equal((await driver.devices()).length, 1)
+  assert.equal(s.logins, 1)
+})
+
+test('H168N: a password changed on the router is sent once, and not again', async (t) => {
+  const { s, driver } = await h168n(t)
+  await driver.login(creds)
+  s.seat = ''
+  s.password = 'new-pass'
+  await assert.rejects(driver.devices(), { code: 'bad_credentials' })
+  await assert.rejects(driver.devices(), { code: 'expired' })
+  assert.equal(s.logins, 2)
+})
+
+test('H168N: another page of its own after the password is not a sign-in', async (t) => {
+  const { s, open } = await h168n(t)
+  s.seat = 'someone'
+  await assert.rejects(open().login(creds), { code: 'session_busy' })
+  s.seat = ''
+  s.extra = '<span>Administrator is configuring the device! Please try again later!</span>'
+  await assert.rejects(open().login(creds), { code: 'session_busy' })
+  s.extra = '<input type="password" id="NewPassword"><input id="Btn_cancel">'
+  await assert.rejects(open().login(creds), { code: 'rejected', detail: { why: 'own_page' } })
+})
+
+test('H168N: a refusal without a reason is not held against the password', async (t) => {
+  const { s, driver } = await h168n(t)
+  s.silent = true
+  s.password = 'other'
+  await assert.rejects(driver.login(creds), { code: 'bad_credentials', detail: { counted: false } })
+})
+
+test('H168N: signing out frees the seat, and an ended session is left alone', async (t) => {
+  const { s, open } = await h168n(t)
+  const a = open()
+  await a.login(creds)
+  await a.logout()
+  assert.deepEqual([s.seat, s.logoffs], ['', 1])
+  const b = open()
+  await b.login(creds)
+  s.seat = 'someone'
+  await b.logout()
+  assert.equal(s.logoffs, 1)
+})
+
+test('an older model gets no token its form does not ask for', async (t) => {
+  const { s, driver } = await h168n(t)
+  s.old = true
+  await driver.login(creds)
+  assert.equal((await driver.devices()).length, 1)
+})
+
+test('the newer interface: someone else in the seat, and a session that ended', async (t) => {
+  let seat = '', logins = 0, count = 0
+  const taken = new Set<string>()
+  const server = http.createServer(async (req, res) => {
+    let body = ''
+    for await (const c of req) body += c
+    const q = new URL(req.url!, 'http://router').searchParams
+    let sid = req.headers.cookie?.match(/SID=(\w+)/)?.[1] ?? ''
+    if (!sid) res.setHeader('Set-Cookie', `SID=${sid = `s${++count}`}; path=/`)
+    if (q.get('_tag') === 'login_token') return res.end('<ajax_response_xml_root>123</ajax_response_xml_root>')
+    if (q.get('_tag') === 'login_entry') {
+      if (req.method === 'GET') return res.end('{"sess_token":"t1","lockingTime":-1}')
+      logins++
+      if (new URLSearchParams(body).get('Password') !== sha('right-pass123')) return res.end('{"loginErrMsg":"Username or password is error."}')
+      if (seat) taken.add(sid)
+      else seat = sid
+      return res.end('{"sess_token":"t2","login_need_refresh":true}')
+    }
+    if (!q.has('_type')) {
+      if (sid === seat) return res.end('<html>main</html>')
+      return res.end(taken.has(sid) ? 'Warning! Another user is configuring the device! <input type="radio" name="preempt_sessid">' : '<input id="Frm_Username">')
+    }
+    if (sid !== seat) return res.end(TIMEOUT)
+    if (q.get('_type') === 'menuView') return res.end(`${LIBRARY}<div>page</div>`)
+    res.end(xml({ OBJ_ACCESSDEV_ID: [{ MACAddress: 'aa:bb:cc:dd:ee:01', IPAddress: '192.168.1.11', HostName: 'phone', AliasName: 'SSID1' }] }))
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  t.after(() => server.close())
+  const { port } = server.address() as { port: number }
+  const driver = zte.create(new RouterHttp('127.0.0.1', { secure: false, port }))
+  seat = 'someone'
+  await assert.rejects(driver.login(creds), { code: 'session_busy' })
+  seat = ''
+  await driver.login(creds)
+  assert.equal((await driver.devices()).length, 1)
+  assert.equal(logins, 2)
+  seat = ''
+  assert.equal((await driver.devices()).length, 1)
+  assert.equal(logins, 3)
 })

@@ -6,6 +6,7 @@ import { after, beforeEach, test } from 'node:test'
 import { huaweiHg } from '../server/drivers/huawei-hg.ts'
 import { RouterHttp } from '../server/drivers/http.ts'
 import type { RouterError } from '../server/drivers/types.ts'
+import { comesBack } from './comes-back.ts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const PHONE = 'AA:BB:CC:00:00:01'
@@ -133,4 +134,8 @@ test('a write the router ignores is rejected', async () => {
   ignore = true
   await assert.rejects(d.setBlocked!(PHONE, true, 'phone'), code('rejected'))
   await assert.rejects(d.setWifi!(net(1, '').ID, { ssid: 'Other' }), code('rejected'))
+})
+
+test('a router that was away or restarted is signed in to again', async () => {
+  await comesBack(await signedIn(), [{ status: 404 }, { status: 404 }])
 })

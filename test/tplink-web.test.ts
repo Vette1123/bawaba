@@ -5,6 +5,7 @@ import { constants, createCipheriv, createDecipheriv, createHash, generateKeyPai
 import type { AddressInfo } from 'node:net'
 import { tplinkWeb } from '../server/drivers/tplink-web.ts'
 import { RouterHttp } from '../server/drivers/http.ts'
+import { comesBack } from './comes-back.ts'
 
 const pair = generateKeyPairSync('rsa', { modulusLength: 1024 })
 const jwk = pair.publicKey.export({ format: 'jwk' })
@@ -166,4 +167,10 @@ test('detect: a page that says decodeURIComponent is not a Deco', async () => {
   const keys = JSON.stringify({ success: true, data: { password: KEY } })
   assert.equal(await tplinkWeb.detect(reply('/webpages/ decodeURIComponent'), async () => reply(keys)), 'TP-Link Archer')
   assert.equal(await tplinkWeb.detect(reply('/webpages/ Deco M4'), async () => reply(keys)), null)
+})
+
+test('a router that was away or restarted is signed in to again', async (t) => {
+  const { driver } = await fake(t)
+  await driver.login(creds)
+  await comesBack(driver, [{ status: 403 }])
 })

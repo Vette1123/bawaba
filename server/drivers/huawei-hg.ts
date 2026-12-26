@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { SignInAgain } from './again.ts'
 import type { Family } from './registry.ts'
 import type { Reply, RouterHttp } from './http.ts'
 import {
@@ -45,6 +46,7 @@ export class HuaweiHg implements Driver {
   readonly family = 'huawei-hg'
   http: RouterHttp
   #creds: Credentials | null = null
+  #again = new SignInAgain()
   #csrf = { csrf_param: '', csrf_token: '' }
 
   constructor(http: RouterHttp) {
@@ -111,7 +113,7 @@ export class HuaweiHg implements Driver {
     const gone = (r: Reply) => [302, 401, 403, 404].includes(r.status)
     let r = await send()
     if (gone(r) && gone(await this.http.request('/api/system/HostInfo'))) {
-      await this.login(this.#creds)
+      await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
       r = await send()
     }
     if (r.status >= 300) throw new RouterError('unsupported', `The router has no ${path} page.`, { status: r.status })
@@ -325,7 +327,6 @@ export class HuaweiHg implements Driver {
     // The firmware wants a form content type around a JSON body here.
     await this.#post('/api/service/reboot.cgi', {}, { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' })
       .catch((e: RouterError) => { if (e.code !== 'unreachable') throw e }) // it may hang up while restarting
-    this.#creds = null
   }
 
   native() {

@@ -6,6 +6,7 @@ import { after, beforeEach, test } from 'node:test'
 import { dlink } from '../server/drivers/dlink.ts'
 import { RouterHttp } from '../server/drivers/http.ts'
 import type { RouterError } from '../server/drivers/types.ts'
+import { comesBack } from './comes-back.ts'
 
 const hmac = (k: string, d: string) => createHmac('md5', k).update(d).digest('hex').toUpperCase()
 const CREDS = { username: 'Admin', password: 'right-pass' }
@@ -127,4 +128,8 @@ test('a failed change is not sent again, and a partial Wi-Fi reply is not writte
   delete radio.Mode
   await assert.rejects(d.setWifi!('RADIO_2.4GHz', { ssid: 'x' }), code('unsupported'))
   assert.equal(radio.SSID, 'Home')
+})
+
+test('a router that was away or restarted is signed in to again', async () => {
+  await comesBack(await signedIn(), [{ status: 401 }])
 })

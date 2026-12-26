@@ -1,4 +1,5 @@
 import { constants, createCipheriv, createDecipheriv, createHash, createPublicKey, publicEncrypt, randomBytes, type KeyObject } from 'node:crypto'
+import { SignInAgain } from './again.ts'
 import type { Family } from './registry.ts'
 import type { RouterHttp } from './http.ts'
 import {
@@ -39,6 +40,7 @@ export class TpLinkWeb implements Driver {
   readonly family = 'tplink-web'
   http: RouterHttp
   #creds: Credentials | null = null
+  #again = new SignInAgain()
   #session: Session | null = null
 
   constructor(http: RouterHttp) {
@@ -110,12 +112,13 @@ export class TpLinkWeb implements Driver {
 
   /** Signs in again once if the session ended. */
   async #req(path: string, form: Record<string, string> = { operation: 'read' }): Promise<any> {
-    if (!this.#session || !this.#creds) throw new RouterError('expired', 'Not signed in to the router.')
+    if (!this.#creds) throw new RouterError('expired', 'Not signed in to the router.')
+    if (!this.#session) await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
     const send = () => this.#call(this.#session!.stok, path, form, this.#session!.aes)
     const gone = (r: Awaited<ReturnType<typeof send>>) => r.status === 401 || r.status === 403 || r.reply?.errorcode === 'timeout'
     let r = await send()
     if (gone(r)) {
-      await this.login({ ...this.#creds, known: true })
+      await this.#again.run(this.#creds, (c) => this.login(c), (c) => { this.#creds = c })
       r = await send()
       if (gone(r)) throw new RouterError('expired', 'The router refused the request.')
     }
@@ -321,7 +324,6 @@ export class TpLinkWeb implements Driver {
   async reboot() {
     await this.#req('admin/system?form=reboot', { operation: 'write' })
       .catch((e: RouterError) => { if (e.code !== 'unreachable') throw e }) // it can hang up while restarting
-    this.#creds = null
     this.#session = null
   }
 

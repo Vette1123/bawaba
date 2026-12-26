@@ -1,6 +1,7 @@
 import { constants, createHash, publicEncrypt } from 'node:crypto'
+import { SignInAgain } from './again.ts'
+import type { Reply, RouterHttp } from './http.ts'
 import type { Family } from './registry.ts'
-import type { RouterHttp } from './http.ts'
 import {
   normMac, RouterError, type Band, type Credentials, type Device, type Driver, type LanPatch, type LanSettings, type LineStats,
   type PortForward, type RouterInfo, type WanStatus, type WifiNetwork, type WifiPatch,
@@ -53,6 +54,9 @@ const pageToken = (html: string) => {
   const last = [...html.matchAll(/_sessionTmpToken\s*=\s*["']([^"']*)["']/g)].at(-1)?.[1]
   return last === undefined ? undefined : unescapeJs(last)
 }
+// The router has one seat. Whoever comes second gets a page about that instead of the main one, also with the right password.
+const TAKEN = /preempt_sessid|is configuring the device/i
+const signInForm = (html: string) => html.includes('Frm_Username')
 const readable = (s: string | undefined) => (s && !/^[*\s]+$/.test(s) ? s : undefined)
 
 function parseXml(text: string): { error: string; objs: Objs } {
@@ -76,6 +80,7 @@ export class Zte implements Driver {
   #creds: Credentials | null = null
   #tag = false
   #loginToken = ''
+  #again = new SignInAgain()
 
   constructor(http: RouterHttp) {
     this.http = http
@@ -92,6 +97,11 @@ export class Zte implements Driver {
     this.#tag = typeof entry?.sess_token === 'string' || entry?.lockingTime !== undefined
     if (this.#tag) await this.#loginTag(c, entry!)
     else await this.#loginLp(c, landing)
+    if (TAKEN.test((await this.http.request('/')).text)) throw this.#busy()
+    // A new password to choose, a wizard: the router takes the password and still opens nothing until that is done.
+    if (!this.#tag && await this.#sentAway('Localnet_LocalnetStatusAd') && await this.#sentAway('ManagDiag_StatusManag')) {
+      throw new RouterError('rejected', 'The router wants something done on its own page first.', { why: 'own_page' })
+    }
     this.#creds = c
     if (this.#tag) Object.assign(this, Object.fromEntries(LP_ONLY.map((m) => [m, undefined])))
   }
@@ -113,11 +123,14 @@ export class Zte implements Driver {
     return new RouterError('locked', 'Too many wrong passwords. The router is locked for now.', { seconds })
   }
 
+  #busy() {
+    return new RouterError('session_busy', 'Another admin is signed in to the router.')
+  }
+
   #refused(message: string) {
-    if (/another user|already logged|other user|preempt/i.test(message)) {
-      return new RouterError('session_busy', 'Another admin is signed in to the router.')
-    }
-    return new RouterError('bad_credentials', 'Wrong username or password.')
+    if (/another user|already logged|other user|preempt/i.test(message)) return this.#busy()
+    // The router says why when it judged the password. Without a word it did not, so the saved one is not given up.
+    return new RouterError('bad_credentials', 'Wrong username or password.', message ? {} : { counted: false })
   }
 
   async #nonce(path: string) {
@@ -137,15 +150,15 @@ export class Zte implements Driver {
     if (Number(res?.lockingTime) > 0) throw this.#locked(Number(res!.lockingTime))
     if (!res || (!res.login_need_refresh && res.loginErrType !== '') || res.loginErrMsg) throw this.#refused(String(res?.loginErrMsg ?? ''))
     this.#loginToken = String(res.sess_token ?? entry.sess_token)
-    await this.http.request('/')
   }
 
   async #loginLp(c: Credentials, landing: string) {
-    if (/Another user is configuring/i.test(landing)) throw this.#refused(landing)
-    if (!landing.includes('Frm_Username')) throw new RouterError('unsupported', 'Unknown ZTE sign-in page.')
+    if (TAKEN.test(landing)) throw this.#busy()
+    if (!signInForm(landing)) throw new RouterError('unsupported', 'Unknown ZTE sign-in page.')
     const lockSec = (html: string) => Number(html.match(/DiaplayLockTime\s*=\s*"?(\d+)/)?.[1] ?? 0)
     if (lockSec(landing) > 0) throw this.#locked(lockSec(landing))
-    const token = landing.match(/addParameter\("_sessionTOKEN",\s*"([^"]+)"\)/)?.[1] ?? pageToken(landing)
+    // Only when the form itself sends one. Older models take a sign-in with a token they did not ask for and open nothing.
+    const token = landing.match(/addParameter\("_sessionTOKEN",\s*"([^"]+)"\)/)?.[1]
     const nonce = await this.#nonce('/function_module/login_module/login_page/logintoken_lua.lua')
     const posted = await this.http.request('/', {
       form: { Username: c.username, Password: sha256(c.password + nonce), action: 'login', ...(token ? { _sessionTOKEN: token } : {}) },
@@ -153,10 +166,10 @@ export class Zte implements Driver {
     })
     const after = (await this.http.request('/')).text
     const both = posted.text + after
-    if (/Another user is configuring/i.test(both)) throw this.#refused(both)
-    if (after.includes('Frm_Username')) {
+    if (TAKEN.test(both)) throw this.#busy()
+    if (signInForm(after)) {
       if (lockSec(both) > 0) throw this.#locked(lockSec(both))
-      throw this.#refused(both.match(/login_err_msg\s*=\s*"([^"]*)"/)?.[1] ?? '')
+      throw this.#refused(both.match(/login_err_msg\s*=\s*"([^"]+)"/)?.[1] ?? '')
     }
   }
 
@@ -166,7 +179,8 @@ export class Zte implements Driver {
     if (this.#tag) {
       await this.http.request('/?_type=loginData&_tag=logout_entry', { form: { IF_LogOff: '1' } })
     } else {
-      const token = pageToken((await this.http.request('/')).text)
+      const main = (await this.http.request('/')).text
+      const token = signInForm(main) ? undefined : pageToken(main)
       if (token) await this.http.request('/', { form: `IF_LogOff=1&sess_token=${encodeURIComponent(token)}` })
     }
     this.http.cookies.clear()
@@ -174,18 +188,43 @@ export class Zte implements Driver {
 
   // ---- transport
 
-  /** Opens a page, which both enables its data endpoints and yields the write token. Signs in again once. */
+  #path(page: string) {
+    return this.#tag ? `/?_type=menuView&_tag=${page}&Menu3Location=0` : `/getpage.lua?pid=123&nextpage=${page}_t.lp&Menu3Location=0`
+  }
+
+  /**
+   * The router did not open this page. The word SessionTimeout alone means nothing: its pages carry a script that names it.
+   * Without a session it sends the sign-in form, that word as its error, or a page of one line that leads to "/".
+   */
+  #shut(r: Reply) {
+    return r.status >= 400 || signInForm(r.text) || /<IF_ERRORSTR>\s*SessionTimeout/.test(r.text)
+      || /^\s*<script[^>]*>\s*[\w.]*location(\.href)?\s*=\s*["']\/["'];?\s*<\/script>\s*$/.test(r.text)
+  }
+
+  async #sentAway(page: string) {
+    const r = await this.#get(this.#path(page))
+    return r.status < 400 && this.#shut(r)
+  }
+
+  /** The main page opens only in a session. A page the model lacks is answered just like an ended one. */
+  async #alive() {
+    const main = (await this.http.request('/')).text
+    return !signInForm(main) && !TAKEN.test(main)
+  }
+
+  async #resume() {
+    if (!(await this.#alive())) await this.#again.run(this.#creds!, (c) => this.login(c), (c) => { this.#creds = c })
+  }
+
+  /** Opens a page, which both enables its data endpoints and yields the write token. Signs in again if the session ended. */
   async #open(page: string): Promise<string> {
     if (!this.#creds) throw new RouterError('expired', 'Not signed in to the router.')
-    const path = this.#tag ? `/?_type=menuView&_tag=${page}&Menu3Location=0` : `/getpage.lua?pid=123&nextpage=${page}_t.lp&Menu3Location=0`
-    let r = await this.#get(path)
-    const expired = () => /Frm_Username|SessionTimeout/.test(r.text)
-    if (expired()) {
-      await this.login(this.#creds)
-      r = await this.#get(path)
-      if (expired()) throw new RouterError('expired', 'The router ended the session.')
+    let r = await this.#get(this.#path(page))
+    if (this.#shut(r)) {
+      await this.#resume()
+      r = await this.#get(this.#path(page))
+      if (this.#shut(r)) throw new RouterError('unsupported', `The router has no ${page} page.`, { status: r.status })
     }
-    if (r.status >= 400) throw new RouterError('unsupported', `The router has no ${page} page.`, { status: r.status })
     return r.text
   }
 
@@ -194,15 +233,15 @@ export class Zte implements Driver {
   }
 
   async #read(page: string, data: string): Promise<Objs> {
-    for (let attempt = 0; ; attempt++) {
+    for (let again = false; ; again = true) {
       await this.#open(page)
       const r = await this.#get(this.#url(data))
       const x = parseXml(r.text)
       if (x.error === 'SUCC' || (!x.error && Object.keys(x.objs).length)) return x.objs
-      if (x.error !== 'SessionTimeout' || attempt) {
+      if (x.error !== 'SessionTimeout' || again) {
         throw new RouterError('unsupported', `The router did not return ${data.split('?')[0]}.`, { error: x.error, status: r.status })
       }
-      await this.login(this.#creds!)
+      await this.#resume()
     }
   }
 
@@ -522,7 +561,6 @@ export class Zte implements Driver {
     } else {
       await this.#post('ManagDiag_DeviceManag', 'deviceManag', 'Restart', [])
     }
-    this.#creds = null
   }
 
   native() {
@@ -536,7 +574,7 @@ export const zte: Family = {
   detect(landing) {
     const t = landing.text
     if (!/ZXHN|ZTE/i.test(`${landing.headers.server ?? ''} ${t}`)) return null
-    const title = t.match(/<title[^>]*>([^<]*)/i)?.[1] ?? ''
+    const title = (t.match(/<title[^>]*>([^<]*)/i)?.[1] ?? '').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
     const model = title.match(/\b(?:H188A|H168N(?:[ _]V\d\.\d)?|H288A|F680)\b/i)?.[0]
     return model ? `ZXHN ${model}` : /Frm_Username|_sessionTmpToken/.test(t) ? 'ZXHN' : null
   },
