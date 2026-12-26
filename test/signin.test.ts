@@ -314,6 +314,7 @@ function wander() {
 test('one router is one entry, signed in or not, and what is done to it goes for both of its rows', async (t) => {
   const row = (id: string, family: string, name: string | null, mac: string | null, last: number) => db.prepare("INSERT INTO routers (id, host, family, model, name, mac, last_used) VALUES (?, '127.0.0.1', ?, 'DN8245V-56', ?, ?, ?)").run(id, family, name, mac, last)
   t.after(() => { db.exec('DELETE FROM routers'); session.router = null })
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline') }) // the state names the provider, which it looks up
   const shown = async () => { const s = (await (api['GET /state'] as (a: object, who: object) => Promise<{ active: string | null; routers: { id: string; watching: boolean }[] }>)({}, {})); return [s.active, s.routers.map((r) => [r.id, r.watching])] }
   row('real', 'huawei-ont', 'Home', null, 1); row('seen', 'any', null, null, 2) // watched after signing out, so used last
   const use = (id: string | null) => { session.router = id ? savedRouters().find((r) => r.id === id)! : null }
