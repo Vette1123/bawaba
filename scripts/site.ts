@@ -15,6 +15,8 @@ export const SITE = 'https://bawaba.mohamedgado.com'
 const REPO = 'https://github.com/Vette1123/bawaba'
 /** The same file the app offers when it is out of date (APK in web/src/lib/api.ts). */
 const APK = `${REPO}/releases/latest/download/bawaba.apk`
+/** The version that file holds, by the tag of its release. main is ahead of it from the moment the version is raised until the release is out. */
+export const offered = (tag: string | undefined, here: string) => tag?.replace(/^v/, '') || here
 /** PLAY in web/src/lib/api.ts, which says why it is an email for now. */
 const PLAY = 'mailto:hello@mohamedgado.com?subject=Bawaba%20on%20Google%20Play&body=The%20Google%20account%20on%20my%20phone%3A%20'
 /** docs/film.mp4, from ffprobe. Change it when the film changes. */
@@ -380,7 +382,7 @@ function build() {
     writeFileSync(`${OUT}${path}privacy/index.html`, policy(lang, read(PAGES[lang].policy), b))
   }
   // The Android app reads this to know whether it is out of date.
-  writeFileSync(`${OUT}/app.json`, JSON.stringify({ version: JSON.parse(read('package.json')).version }))
+  writeFileSync(`${OUT}/app.json`, JSON.stringify({ version: offered(process.env.RELEASE, JSON.parse(read('package.json')).version) }))
   writeFileSync(`${OUT}/404.html`, missing(b))
   writeFileSync(`${OUT}/sitemap.xml`, sitemap({ '': { en: changed(PAGES.en.file), ar: changed(PAGES.ar.file) }, 'privacy/': { en: changed(PAGES.en.policy), ar: changed(PAGES.ar.policy) } }))
   console.log(`/demo/, app.json, sitemap.xml and 404.html, all in ${OUT}/`)

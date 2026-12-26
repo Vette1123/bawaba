@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { PAGES, page, policy, sitemap, SITE, tokens, webpSize, type Lang } from '../scripts/site.ts'
+import { offered, PAGES, page, policy, sitemap, SITE, tokens, webpSize, type Lang } from '../scripts/site.ts'
 
 // Read, not imported: api.ts only loads in a browser.
 const link = (name: string) => readFileSync('web/src/lib/api.ts', 'utf8').match(new RegExp(`export const ${name} = '([^']+)'`))![1]!
@@ -68,6 +68,12 @@ for (const lang of ['en', 'ar'] as const) {
     assert.ok(html(lang).includes(`<a href="${path}">`))
   })
 }
+
+test('phones hear of a new version only when it can be downloaded', () => {
+  assert.equal(offered('v1.0.3', '1.0.4'), '1.0.3')
+  assert.equal(offered(undefined, '1.0.4'), '1.0.4')
+  assert.match(readFileSync('scripts/site.ts', 'utf8'), /app\.json`, JSON\.stringify\(\{ version: offered\(process\.env\.RELEASE,/)
+})
 
 test('the sitemap names every page, each with its twin', () => {
   const xml = sitemap({ '': { en: '2026-12-01', ar: '2026-12-02' }, 'privacy/': { en: '2026-12-03', ar: '2026-12-03' } })
