@@ -28,12 +28,18 @@ export function parseArp(out: string): { ip: string; mac: string; fresh: boolean
   })
 }
 
+/** A page that turns us away is titled after the refusal, and a sign-in box can carry the name of the file it guards. */
+const REFUSAL = /\b(authori[sz]ation|unauthori[sz]ed|authentication|forbidden|access\s+denied|not\s+found)\b|^\s*(error\s*)?40[134]\s*$/i
+const FILE = /^\s*[\w./-]+\.(s?html?|asp|cgi|php)\s*$/i
+const MODEL = /[a-z]-?\d{2,}/i
+const namesRouter = (x?: string) => !!x && !FILE.test(x) && (MODEL.test(x) || !REFUSAL.test(x))
+
 /** What the sign-in page calls itself. Shown to the owner, and in the "please support my router" note. */
 export function guessModel(landing: Reply | null): string {
   if (!landing) return ''
   const realm = String(landing.headers['www-authenticate'] ?? '').match(/realm="?([^"]+)/)?.[1]
   const title = landing.text.match(/<title[^>]*>([^<]{2,80})<\/title>/i)?.[1]?.replace(/&[a-z#\d]+;/gi, ' ')
-  const page = `${title ?? ''} ${realm ?? ''}`.replace(/[^\p{L}\p{N} .()/+-]/gu, ' ').replace(/\s+/g, ' ').trim()
+  const page = [title, realm].filter(namesRouter).join(' ').replace(/[^\p{L}\p{N} .()/+-]/gu, ' ').replace(/\s+/g, ' ').trim()
   return /^(login|index|home|router|web|admin|untitled|please wait|loading)?\W*$/i.test(page) ? '' : page.slice(0, 40)
 }
 
