@@ -16,8 +16,9 @@ test('a router is named after its own page and sign-in box', () => {
 // Issue 16 arrived as "Router support: Authorization Failed index.htm", which names no router.
 test('a page that turns us away, or a file name, is not a model', () => {
   assert.equal(guessModel(page('Authorization Failed', 'index.htm')), '')
-  assert.equal(guessModel(page('403 Forbidden')), '')
+  for (const refusal of ['403 Forbidden', 'Access\n  Denied', 'Error 401', '404', 'login.shtml']) assert.equal(guessModel(page(refusal)), '', refusal)
   assert.equal(guessModel(page('401 Unauthorized', 'TP-LINK Wireless N Router WR841N')), 'TP-LINK Wireless N Router WR841N')
+  assert.equal(guessModel(page('TL-WR840N Authentication')), 'TL-WR840N Authentication')
 })
 
 test('asking for support opens a report that asks which router it is', () => {
