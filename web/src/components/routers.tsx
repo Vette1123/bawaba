@@ -13,6 +13,7 @@ import { useI18n } from '@/lib/i18n'
 import type { Key } from '@/lib/dict'
 import { AWAY } from '@/lib/pwa'
 import { askPassword, go, openDetail } from '@/lib/route'
+import { supportUrl } from '@/lib/support'
 
 export type Saved = AppState['routers'][number]
 export const routerName = (r: { name: string | null; model: string }) => r.name ?? r.model
@@ -66,7 +67,7 @@ export function AskSupport({ model, ...rest }: { model?: string } & ComponentPro
   const { t } = useI18n()
   const { data: s } = useGet<AppState>('/state')
   const known = model ?? s?.routers.find((x) => x.id === s.active)?.model ?? 'Router'
-  return <a target="_blank" rel="noreferrer" href={`https://github.com/Vette1123/bawaba/issues/new?title=${encodeURIComponent(`Router support: ${known === 'Router' ? '(model)' : known}`)}`} {...rest}>{t('connect.ask')}</a>
+  return <a target="_blank" rel="noreferrer" href={supportUrl(known, t('connect.ask.body'))} {...rest}>{t('connect.ask')}</a>
 }
 
 /** Where a page has less to offer because Bawaba only watches: what the password brings, and the way to type it. */

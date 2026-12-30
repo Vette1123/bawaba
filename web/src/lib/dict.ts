@@ -165,6 +165,7 @@ export const dict = {
   'connect.watch': ['Go on without the password', 'كمّل من غير الباسورد'],
   'connect.watch.hint': ['See who is on the network, find the fastest DNS, test the speed and record outages. Changing the router itself needs its password, and you can type it any time.', 'شوف مين على الشبكة، ولاقي أسرع DNS، وقيس السرعة، وسجّل انقطاع النت. أي تغيير في الراوتر نفسه محتاج الباسورد، وتقدر تكتبه في أي وقت.'],
   'connect.ask': ['Ask for this router to be supported', 'اطلب دعم الراوتر ده'],
+  'connect.ask.body': ['Maker and model, from the sticker under the router:\n\n\nInternet company:\n\n\nA screenshot of the router’s own sign-in page helps. Please leave passwords out.', 'الشركة والموديل، من الملصق تحت الراوتر:\n\n\nشركة النت:\n\n\nصورة لصفحة الدخول بتاعة الراوتر نفسه هتساعد. من فضلك ما تكتبش أي باسورد.'],
   'routers.title': ['Your routers', 'الراوترات بتاعتك'],
   'routers.others': ['Your other routers', 'راوتراتك التانية'],
   'routers.on': ['This Mac is on {name} now.', 'الماك دلوقتي على {name}.'],
