@@ -131,6 +131,8 @@ export function certificate(ip: string | null, name = localName()): { key: Buffe
 // ---- the port
 
 let server: https.Server | null = null
+/** Only the app itself opens the port, not the other programs that read this file. */
+let mine = false
 let servedIp: string | null = null
 let onRequest: RequestListener = (_req, res) => { res.writeHead(503).end() }
 export const phoneOn = () => setting.get('phone', false)
@@ -144,11 +146,12 @@ function findTailscale() {
   })
 }
 export function startPhone(handler?: RequestListener) {
-  if (handler) onRequest = handler
+  if (handler) { onRequest = handler; mine = true }
   if (!phoneOn() || server) return
   findTailscale()
-  servedIp = lanIp()
-  server = https.createServer(certificate(servedIp), (req, res) => onRequest(req, res))
+  const ip = lanIp()
+  server = https.createServer(certificate(ip), (req, res) => onRequest(req, res))
+  servedIp = ip
   server.on('connection', (s) => { if (!isHomeAddress(s.remoteAddress?.replace(/^::ffff:/, '') ?? '')) s.destroy() })
   server.on('error', (e) => { console.error('phone access:', e.message); server = null })
   server.listen(PORT, '0.0.0.0')
@@ -159,8 +162,9 @@ export function setPhone(on: boolean) {
   if (on) try { return startPhone() } catch (e) { setting.set('phone', false); throw e }
   server?.close(); server?.closeAllConnections(); server = null; tailName = null; pairing = null
 }
-/** The router may hand this Mac a new address. */
+/** The router may hand this Mac a new address, and a port that could not open when Bawaba started gets another try. */
 setInterval(() => {
+  if (mine && phoneOn() && !server) try { startPhone() } catch (e) { console.error('phone access:', (e as Error).message) }
   const ip = server && lanIp()
   if (!server || !ip || ip === servedIp) return
   try { server.setSecureContext(certificate(ip)); servedIp = ip } catch (e) { console.error('phone access:', (e as Error).message) }

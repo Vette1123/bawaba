@@ -141,8 +141,8 @@ export async function apply(key: string, by: By) {
   const good = (await settle(a)) && (await healthy(a))
   if (!good && undo) {
     // `stuck` until the undo is through, so the autopilot does not try the same thing again and the owner can undo it.
-    db.prepare("UPDATE actions SET result = 'stuck' WHERE id = ?").run(row)
-    await call(undo.method, undo.args, by)
+    // Nothing to do when the owner undid it meanwhile.
+    if (db.prepare("UPDATE actions SET result = 'stuck' WHERE id = ? AND undo IS NOT NULL").run(row).changes) await call(undo.method, undo.args, by)
     result = 'rolled_back'
     db.prepare("UPDATE actions SET undo = NULL, result = 'rolled_back' WHERE id = ?").run(row)
   }

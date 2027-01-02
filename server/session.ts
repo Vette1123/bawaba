@@ -172,7 +172,7 @@ class Session {
     if (watch) found.family = 'any'
     const hardware = await this.hardware(host), mac = hardware?.slice(4) ?? null
     if (want && ((want.mac && mac && want.mac !== mac) || want.family !== found.family)) {
-      if (found.family === 'any' && want.mac === mac) throw new RouterError('unreachable', 'The router is still starting.')
+      if (found.family === 'any' && want.mac === mac) throw new RouterError('unreachable', 'The router is still starting.', { why: 'starting' })
       throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: want.id, name: want.name ?? want.model })
     }
     if (!watch && found.family === 'any') throw new RouterError('unsupported', 'Bawaba cannot sign in to this router yet.')
@@ -407,14 +407,17 @@ export const everyPoll = (fn: Job) => { jobs.push(fn) }
 
 export async function runJobs() {
   due = Infinity
-  for (const j of jobs) due = Math.min(due, await j().catch((e) => console.error('job failed:', e.message)) ?? Infinity)
+  for (const j of jobs) {
+    const at = await j().catch((e) => console.error('job failed:', e.message)) ?? Infinity
+    // What is past already was just tried. Counting it would start the next round at once, and the one after that.
+    if (at > Date.now()) due = Math.min(due, at)
+  }
 }
 
 async function loop() {
   // Asked for while it runs: it starts once more right after, instead of a minute later.
   if (running) { again = true; return }
   running = true
-  const began = Date.now()
   clearTimeout(timer)
   try {
     if (session.driver) await session.poll()
@@ -424,10 +427,9 @@ async function loop() {
   } finally {
     running = false
     const rest = listeners.size ? 8_000 : PACE.idleMs, left = due - Date.now()
-    // A moment that passed while a checkup ran is late already. One from before this run was just tried, so it waits its turn.
-    const now = again || (left <= 0 && due > began)
+    // Nothing left means it came while a later job, such as a checkup, was still busy.
+    timer = later(loop, again || left <= 0 ? 0 : Math.min(rest, left + 500))
     again = false
-    timer = later(loop, now ? 0 : left > 0 ? Math.min(rest, left + 500) : rest)
   }
 }
 export const wake = () => { clearTimeout(timer); timer = later(loop, 0) }

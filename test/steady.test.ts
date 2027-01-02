@@ -19,6 +19,7 @@ const { appLock } = await import('../server/applock.ts')
 const { apply, history } = await import('../server/assistant.ts')
 const { exchange } = await import('../server/os.ts')
 const phone = await import('../server/phone.ts')
+const { RouterError } = await import('../server/drivers/types.ts')
 const native = await import('../server/native.ts')
 
 const wire = { wan: [] as (object | Error)[], set: async (_id: string, _v: string) => {} }
@@ -63,6 +64,29 @@ test('a wake-up during a run is not lost', async () => {
   // Without it the second run is a minute away.
   for (let i = 0; ran < 2 && i < 150; i++) await pause(100)
   assert.equal(ran, 2)
+})
+
+/** How often the router is asked in this much time, with someone watching or not. */
+async function busy(ms: number, count: () => number) { wake(); await pause(400); const from = count(); await pause(ms); return count() - from }
+
+test('a daily time that is used up and lifted by hand does not keep the router busy', async () => {
+  let reads = 0
+  const KID = '00:00:5E:00:53:02', now = new Date()
+  session.driver = { ...session.driver, setBlocked: async () => {}, devices: async () => { reads++; return [{ mac: KID, ip: '192.168.1.3', hostname: 'kid', band: '5', online: true, blocked: false }] } } as never
+  db.prepare('INSERT INTO allowances (router, mac, minutes) VALUES (?, ?, 1)').run('r', KID)
+  db.prepare('INSERT INTO usage (router, mac, hour, online_sec) VALUES (?, ?, ?, 600)').run('r', KID, Math.floor(now.getTime() / 3_600_000))
+  db.prepare("INSERT INTO passes VALUES ('r', ?, 'allowance', ?)").run(KID, now.getTime() + 3_600_000)
+  try { assert.ok(await busy(600, () => reads) <= 1, 'it waits for its next look') } finally { for (const t of ['allowances', 'passes']) db.exec(`DELETE FROM ${t}`) }
+})
+
+test('a router that refuses to let a device back in is asked again later, not without a pause', async () => {
+  let writes = 0
+  session.driver = { ...session.driver, setBlocked: async () => { writes++; throw new RouterError('rejected', 'no') } } as never
+  db.prepare("INSERT INTO blocks VALUES ('r', '00:00:5E:00:53:02', 'pause', ?)").run(Date.now() - 1000)
+  try {
+    assert.ok(await busy(600, () => writes) <= 1)
+    assert.ok(writes >= 1, 'it did try')
+  } finally { db.exec('DELETE FROM blocks') }
 })
 
 test('the speed history is this router’s own', async () => {
