@@ -102,7 +102,8 @@ export function useStream(on: boolean) {
       es = new EventSource('/api/stream')
       for (const t of ['snapshot', 'checkup', 'report', 'dns', 'speed'] as const) es.addEventListener(t, (e) => push(t, JSON.parse((e as MessageEvent).data)))
       es.onopen = () => push('online', true)
-      es.onerror = () => push('online', false)
+      // Also how a page that is left open learns that Bawaba was locked.
+      es.onerror = () => { push('online', false); void refresh('/state') }
     }
     // Phones freeze the stream in the background without closing it, so coming back starts a new one.
     let hidden = 0

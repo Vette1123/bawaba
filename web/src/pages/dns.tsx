@@ -1,7 +1,7 @@
 import { LoaderCircle, Plus } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { cn } from 'cn'
-import { Page, Section, useAct } from '@/components/bits'
+import { Failure, Page, Section, useAct } from '@/components/bits'
 import type { ViewProps } from '@/components/shell'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -83,7 +83,7 @@ function Racer({ row: r, max, current, best, onUse, busy, label }: { row: Row; m
 
 export function Dns({ state, snapshot }: ViewProps) {
   const { t, ago } = useI18n()
-  const { data } = useGet<{ presets: DnsPreset[]; last: { at: number; data: DnsResult[] } | null }>('/dns')
+  const { data, error, refetch } = useGet<{ presets: DnsPreset[]; last: { at: number; data: DnsResult[] } | null }>('/dns')
   const caps = snapshot?.capabilities ?? []
   const lan = useCall<LanSettings>('lan', caps.includes('lan'))
   // A router whose DNS cannot be changed from here still leaves this Mac's own. Android lets no app change a phone's.
@@ -126,6 +126,7 @@ export function Dns({ state, snapshot }: ViewProps) {
         <DnsWants own={own} value={want} onChange={(dnsFilters) => { setPicked(dnsFilters); saveSettings.mutate({ dnsFilters }, { onError: () => setPicked(null) }) }} />
         <Button size="lg" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending && <LoaderCircle className="animate-spin" />}{t('dns.test')}</Button>
       </div>
+      {error && !data && <Failure error={error} retry={() => void refetch()} />}
       {!own && !AWAY && !APP && !!mac.data?.servers.length && (
         <p className="flex flex-wrap items-center gap-x-4 gap-y-2 border-y py-3">
           <span className="min-w-0 max-w-[62ch] flex-1">{t('dns.mac.own', { ips: mac.data.servers.join(', ') })}</span>

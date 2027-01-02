@@ -3,13 +3,17 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs'
 import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 process.env.BAWABA_DATA = mkdtempSync(join(tmpdir(), 'bawaba-'))
 process.env.PORT = '46550'
+// What `vite build` copies as it is, so these tests need no build first.
+process.env.BAWABA_DIST = join(import.meta.dirname, '../web/public')
 const phone = await import('../server/phone.ts')
 const { answer } = await import('../server/main.ts')
 const { db } = await import('../server/db.ts')
+// A failed check must not leave the port open: the run would never end.
+after(() => phone.setPhone(false))
 
 test('a pairing code works once, expires, and dies after five wrong tries', () => {
   const { code } = phone.newCode()

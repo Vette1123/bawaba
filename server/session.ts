@@ -1,4 +1,4 @@
-import { db, logEvent, setting } from './db.ts'
+import { atomic, db, logEvent, setting } from './db.ts'
 import { createDriver, identify } from './drivers/registry.ts'
 import { RouterHttp } from './drivers/http.ts'
 import {
@@ -102,7 +102,8 @@ class Session {
   snapshot: Snapshot | null = null
   /** When the last good reading began, on a clock that never jumps. */
   readAt = 0
-  #last: { at: number; rx: number; tx: number; dev: Map<string, { rx: number; tx: number }> } | null = null
+  /** A counter the router did not give stays unknown: taken for zero, the next reading would count all it ever carried. */
+  #last: { at: number; rx?: number; tx?: number; dev: Map<string, { rx?: number; tx?: number }> } | null = null
   #tick = 0
   /** The owner signed out and wants to stay out, so nothing signs in by itself. */
   signedOut = false
@@ -171,7 +172,7 @@ class Session {
     if (watch) found.family = 'any'
     const hardware = await this.hardware(host), mac = hardware?.slice(4) ?? null
     if (want && ((want.mac && mac && want.mac !== mac) || want.family !== found.family)) {
-      if (found.family === 'any' && want.mac === mac) throw new RouterError('unreachable', 'The router is still starting.')
+      if (found.family === 'any' && want.mac === mac) throw new RouterError('unreachable', 'The router is still starting.', { why: 'starting' })
       throw new RouterError('elsewhere', 'This Mac is on another router now.', { id: want.id, name: want.name ?? want.model })
     }
     if (!watch && found.family === 'any') throw new RouterError('unsupported', 'Bawaba cannot sign in to this router yet.')
@@ -262,7 +263,7 @@ class Session {
   async forget(id: string) {
     if (this.router?.id === id) await this.disconnect()
     await forgetLogin(id)
-    for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
+    for (const t of ['devices', 'usage', 'blocks', 'schedules', 'allowances', 'passes', 'events', 'runs', 'health', 'actions']) db.prepare(`DELETE FROM ${t} WHERE router = ?`).run(id)
     for (const k of ['door', 'priority', 'lockdown', 'checked', 'refused', 'unsupported', 'always', 'last', 'report']) db.prepare('DELETE FROM settings WHERE key = ?').run(`${k}:${id}`)
     db.prepare('DELETE FROM routers WHERE id = ?').run(id)
   }
@@ -353,41 +354,41 @@ class Session {
     const upsert = db.prepare(`INSERT INTO devices (router, mac, hostname, ip, band, first_seen, last_seen, seen_ack) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (router, mac) DO UPDATE SET hostname = coalesce(nullif(excluded.hostname, ''), hostname), ip = coalesce(nullif(excluded.ip, ''), ip), band = excluded.band, last_seen = excluded.last_seen`)
 
-    db.exec('BEGIN')
-    snap.devices = raw.map((d) => {
-      const k = known.get(d.mac)
-      const isSelf = self.has(d.mac)
-      const expected = firstScan || isSelf || isIpMac(d.mac)
-      if (d.online || !k) upsert.run(router.id, d.mac, d.hostname, d.ip, d.band, now, d.online ? now : 0, expected ? 1 : 0)
-      if (!k && !expected && d.online) {
-        logEvent(router.id, 'device_joined', { mac: d.mac, name: d.hostname })
-        if (snap.door === 'open' && !cameBack(d, [...known.values()], online)) notify('joined', { name: d.hostname || macLabel(d.mac) }, 'devices')
+    atomic(() => {
+      snap.devices = raw.map((d) => {
+        const k = known.get(d.mac)
+        const isSelf = self.has(d.mac)
+        const expected = firstScan || isSelf || isIpMac(d.mac)
+        if (d.online || !k) upsert.run(router.id, d.mac, d.hostname, d.ip, d.band, now, d.online ? now : 0, expected ? 1 : 0)
+        if (!k && !expected && d.online) {
+          logEvent(router.id, 'device_joined', { mac: d.mac, name: d.hostname })
+          if (snap.door === 'open' && !cameBack(d, [...known.values()], online)) notify('joined', { name: d.hostname || macLabel(d.mac) }, 'devices')
+        }
+        const old = last?.dev.get(d.mac)
+        const rx = delta(d.rxBytes, old?.rx), tx = delta(d.txBytes, old?.tx)
+        if (d.online && secs) addUsage.run(router.id, d.mac, hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
+        return {
+          ...d, isSelf, randomMac: isRandomMac(d.mac) && d.mac !== ipMac(d.ip), name: k?.name || d.hostname || (isSelf ? ownName() : ''),
+          isNew: !expected && !(k?.seen_ack ?? 0), pausedUntil: blocks.get(d.mac)?.find((b) => b.reason === 'pause')?.until ?? null,
+          blockedBy: blocks.get(d.mac)?.map((b) => b.reason) ?? [], group: k?.grp ?? null, allowance: allowed.get(d.mac) ?? null,
+          firstSeen: k?.first_seen ?? now, lastSeen: d.online ? now : k?.last_seen ?? 0,
+          ...(secs && d.rxBytes !== undefined ? { rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs } : {}),
+        }
+      })
+      // Whatever the owner gave a name, a rule or a limit stays in sight, so it can be taken away again.
+      for (const d of snap.devices) {
+        const kept = known.get(d.mac)?.name || d.isSelf || d.blocked || d.blockedBy.length || d.group || d.allowance || d.limitDownMbps || d.limitUpMbps || planned.has(d.mac)
+        if (!kept && isStale(d, snap.devices)) d.stale = true
       }
-      const old = last?.dev.get(d.mac)
-      const rx = delta(d.rxBytes, old?.rx), tx = delta(d.txBytes, old?.tx)
-      if (d.online && secs) addUsage.run(router.id, d.mac, hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
-      return {
-        ...d, isSelf, randomMac: isRandomMac(d.mac) && d.mac !== ipMac(d.ip), name: k?.name || d.hostname || (isSelf ? ownName() : ''),
-        isNew: !expected && !(k?.seen_ack ?? 0), pausedUntil: blocks.get(d.mac)?.find((b) => b.reason === 'pause')?.until ?? null,
-        blockedBy: blocks.get(d.mac)?.map((b) => b.reason) ?? [], group: k?.grp ?? null, allowance: allowed.get(d.mac) ?? null,
-        firstSeen: k?.first_seen ?? now, lastSeen: d.online ? now : k?.last_seen ?? 0,
-        ...(secs && d.rxBytes !== undefined ? { rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs } : {}),
+      if (snap.wan?.rxBytes !== undefined && last && secs) {
+        const rx = delta(snap.wan.rxBytes, last.rx), tx = delta(snap.wan.txBytes, last.tx)
+        addUsage.run(router.id, '', hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
+        if (last.rx !== undefined) snap.wan = { ...snap.wan, rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs }
       }
     })
-    // Whatever the owner gave a name, a rule or a limit stays in sight, so it can be taken away again.
-    for (const d of snap.devices) {
-      const kept = known.get(d.mac)?.name || d.isSelf || d.blocked || d.blockedBy.length || d.group || d.allowance || d.limitDownMbps || d.limitUpMbps || planned.has(d.mac)
-      if (!kept && isStale(d, snap.devices)) d.stale = true
-    }
-    if (snap.wan?.rxBytes !== undefined && last && secs) {
-      const rx = delta(snap.wan.rxBytes, last.rx), tx = delta(snap.wan.txBytes, last.tx)
-      addUsage.run(router.id, '', hour, rx, tx, Math.round(Math.min(secs, PACE.gapSec)))
-      snap.wan = { ...snap.wan, rxBps: (rx * 8) / secs, txBps: (tx * 8) / secs }
-    }
-    db.exec('COMMIT')
     this.#last = {
-      at: now, rx: snap.wan?.rxBytes ?? 0, tx: snap.wan?.txBytes ?? 0,
-      dev: new Map(raw.filter((d) => d.rxBytes !== undefined).map((d) => [d.mac, { rx: d.rxBytes!, tx: d.txBytes ?? 0 }])),
+      at: now, rx: snap.wan?.rxBytes, tx: snap.wan?.txBytes,
+      dev: new Map(raw.filter((d) => d.rxBytes !== undefined).map((d) => [d.mac, { rx: d.rxBytes, tx: d.txBytes }])),
     }
   }
 }
@@ -397,7 +398,7 @@ export const session = new Session()
 // ---- background loop: fast while someone is looking, slow otherwise
 
 let timer: NodeJS.Timeout | undefined
-let running = false
+let running = false, again = false
 type Job = () => Promise<number | null | void>
 const jobs: Job[] = []
 let due = Infinity
@@ -406,11 +407,16 @@ export const everyPoll = (fn: Job) => { jobs.push(fn) }
 
 export async function runJobs() {
   due = Infinity
-  for (const j of jobs) due = Math.min(due, await j().catch((e) => console.error('job failed:', e.message)) ?? Infinity)
+  for (const j of jobs) {
+    const at = await j().catch((e) => console.error('job failed:', e.message)) ?? Infinity
+    // What is past already was just tried. Counting it would start the next round at once, and the one after that.
+    if (at > Date.now()) due = Math.min(due, at)
+  }
 }
 
 async function loop() {
-  if (running) return
+  // Asked for while it runs: it starts once more right after, instead of a minute later.
+  if (running) { again = true; return }
   running = true
   clearTimeout(timer)
   try {
@@ -421,7 +427,9 @@ async function loop() {
   } finally {
     running = false
     const rest = listeners.size ? 8_000 : PACE.idleMs, left = due - Date.now()
-    timer = later(loop, left > 0 ? Math.min(rest, left + 500) : rest)
+    // Nothing left means it came while a later job, such as a checkup, was still busy.
+    timer = later(loop, again || left <= 0 ? 0 : Math.min(rest, left + 500))
+    again = false
   }
 }
 export const wake = () => { clearTimeout(timer); timer = later(loop, 0) }

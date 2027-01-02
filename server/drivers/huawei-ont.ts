@@ -289,8 +289,10 @@ export class HuaweiOnt implements Driver {
   async wan(): Promise<WanStatus> {
     const t = await this.page(PAGE.wan)
     let rx = 0, tx = 0
-    for (const a of objects(t, 'WANStats')) { tx += num(a[2]) ?? 0; rx += num(a[6]) ?? 0 }
-    return { connected: rx > 0, rxBytes: rx, txBytes: tx }
+    const all = objects(t, 'WANStats')
+    for (const a of all) { tx += num(a[2]) ?? 0; rx += num(a[6]) ?? 0 }
+    // A page without counters is no reading. As zero, the next good one would count as an hour's traffic.
+    return { connected: rx > 0, ...(all.length ? { rxBytes: rx, txBytes: tx } : {}) }
   }
 
   // ---- Wi-Fi
@@ -431,7 +433,7 @@ export class HuaweiOnt implements Driver {
       const mask = n(now.subnet), net = (ip: string) => (n(ip) & mask) >>> 0
       const [from, to, own] = [n(next.rangeStart), n(next.rangeEnd), n(now.routerIp)]
       if (net(next.rangeStart) !== net(now.routerIp) || net(next.rangeEnd) !== net(now.routerIp) || from > to || (own >= from && own <= to)) {
-        throw new RouterError('invalid', `The addresses must be in the router's network and leave out ${now.routerIp}.`)
+        throw new RouterError('invalid', `The addresses must be in the router's network and leave out ${now.routerIp}.`, { why: 'range', ip: now.routerIp })
       }
     }
     const fields: Record<string, string> = {

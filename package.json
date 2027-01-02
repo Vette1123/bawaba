@@ -34,7 +34,7 @@
     "dev": "node --watch server/main.ts & vite",
     "build": "vite build",
     "start": "node server/main.ts",
-    "test": "node --test \"test/**/*.test.ts\"",
+    "test": "node --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "fake:router": "node test/fake-router.ts",
     "build:site": "vite build --mode demo --base=/demo/ && node scripts/site.ts",
     "typecheck": "tsc --noEmit"

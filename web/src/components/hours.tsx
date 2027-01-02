@@ -19,7 +19,7 @@ export function HoursFields({ id, value: v, onChange, children }: { id: string; 
   const day = useDay()
   return (
     <>
-      <ToggleGroup type="multiple" variant="outline" size="sm" className="w-full flex-wrap gap-1.5 *:flex-1 *:px-1.5" value={[...v.days]} onValueChange={(d) => d.length && onChange({ ...v, days: d.sort().join('') })}>
+      <ToggleGroup type="multiple" variant="outline" size="sm" className="w-full flex-wrap gap-1 *:flex-auto *:px-0.5" value={[...v.days]} onValueChange={(d) => d.length && onChange({ ...v, days: d.sort().join('') })}>
         {[6, 0, 1, 2, 3, 4, 5].map((d) => <ToggleGroupItem key={d} value={String(d)} aria-label={day(d, 'long')}>{day(d)}</ToggleGroupItem>)}
       </ToggleGroup>
       <div className="flex flex-wrap items-end gap-3">

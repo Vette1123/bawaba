@@ -194,3 +194,21 @@ test('opening a panel does not restyle the whole page behind it', () => {
   assert.deepEqual(rule.split(', ').sort(), backdrops.sort())
   assert.match(css, /@property --removed-body-scroll-bar-size \{[^}]*inherits: false/)
 })
+
+test('a list that did not load says so, and never that there is nothing in it', async () => {
+  const [{ Assistant }, { Wifi }, { errorText }] = await Promise.all([load('pages/assistant.tsx'), load('pages/wifi.tsx'), load('components/bits.tsx')])
+  const state = { settings: { autopilot: { on: false, quietStart: 3, quietEnd: 6 }, dnsFilters: [] }, routers: [], active: 'r' }
+  queryClient.setQueryData(['/state'], state)
+  await queryClient.prefetchQuery({ queryKey: ['/assistant'], retry: false, queryFn: () => Promise.reject(Object.assign(new Error('x'), { code: 'unreachable' })) })
+  // Drawn the way a mounted page shows it: after its try, and not about to try again.
+  const usual = queryClient.getDefaultOptions()
+  queryClient.setDefaultOptions({ queries: { ...usual.queries, retryOnMount: false } })
+  const html = draw(h(Assistant, { state, snapshot: null }))
+  queryClient.setDefaultOptions(usual)
+  assert.match(html, /role="alert"/)
+  assert.doesNotMatch(html, /has not checked this network yet|No changes yet/)
+  assert.match(draw(h(Wifi, { state, snapshot: null })), /role="status"/, 'the Wi-Fi page waits for its first reading')
+  const ar = { lang: 'ar', has: () => false, t: (k: string) => k }
+  assert.match(errorText({ code: 'invalid', message: 'Pick at least one day.' }, ar), /اختار يوم/)
+  assert.equal(errorText({ code: 'invalid', message: 'Pick at least one day.' }, { ...ar, lang: 'en' }), 'Pick at least one day.')
+})

@@ -1,4 +1,4 @@
-import { db, logEvent, setting } from './db.ts'
+import { atomic, db, logEvent, setting } from './db.ts'
 import { macLabel, normMac, RouterError } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { later } from './os.ts'
@@ -41,12 +41,10 @@ export function windowEnd(s: Pick<Schedule, 'start' | 'stop'>, at: Date): number
   return new Date(at.getFullYear(), at.getMonth(), at.getDate() + (s.start >= s.stop && m >= s.start ? 1 : 0), 0, s.stop).getTime()
 }
 
-const save = (router: string, mac: string, rows: Block[]) => {
-  db.exec('BEGIN')
+const save = (router: string, mac: string, rows: Block[]) => atomic(() => {
   db.prepare('DELETE FROM blocks WHERE router = ? AND mac = ?').run(router, mac)
   for (const b of rows) db.prepare('INSERT INTO blocks VALUES (?, ?, ?, ?)').run(router, mac, b.reason, b.until)
-  db.exec('COMMIT')
-}
+})
 
 /** Changes the router never confirmed, and when. A good reading that started later says whether they took. */
 const unsure = new Map<string, number>()
@@ -56,6 +54,8 @@ const changed = new Map<string, number>()
 const untouched = (e: RouterError) => ['limit_reached', 'unsupported', 'invalid'].includes(e.code) || (e.code === 'rejected' && Boolean(e.detail?.why))
 /** Bawaba is on its way out of this router, so nothing new may be cut off: nobody would be left to lift it. */
 let leaving = false
+/** The timed changes below are running: nobody is waiting at the screen for this one. */
+let onTheClock = false
 
 /**
  * Give a device a new set of reasons to be off, on the router and in our record. The record is written first when cutting
@@ -87,7 +87,11 @@ function change(mac: string, next: (now: Block[]) => Block[], always = false): P
     if (!after.length) save(router.id, mac, [])
     changed.set(mac, performance.now())
     unsure.delete(mac)
-  }).finally(wake)
+  }).then(wake, (e) => {
+    // A change the clock asked for is tried again at the next look. Waking now would ask a router that refuses it without a pause.
+    if (!onTheClock) wake()
+    throw e
+  })
 }
 
 const setReason = (mac: string, reason: Reason, on: boolean, until: number | null = null) =>
@@ -318,7 +322,8 @@ export function nextChange(router: string, now: Date, devices: { mac: string; on
   const held = new Set(blocksFor(router).filter((b) => b.reason === 'allowance').map((b) => b.mac))
   if (held.size) at.push(midnightAfter(now))
   for (const d of devices) if (d.online && d.allowance && !held.has(d.mac)) at.push(now.getTime() + Math.max(0, d.allowance.minutes - d.allowance.used) * 60_000)
-  return at.length ? Math.min(...at) : null
+  const next = at.filter((t) => t > now.getTime())
+  return next.length ? Math.min(...next) : null
 }
 
 /** Who should be off right now because of a clock, given what the owner already waved through. */
@@ -338,10 +343,11 @@ everyPoll(async () => {
   const now = Date.now()
   /** One refused change must not stop the rest. With the router gone there is no point in going on. */
   const each = async (what: string, f: () => Promise<unknown>) => {
+    onTheClock = true
     try { await f() } catch (e) {
       if (gone(e)) throw e
       console.error(`${what}:`, (e as Error).message)
-    }
+    } finally { onTheClock = false }
   }
   for (const [mac, at] of unsure) {
     if (session.readAt <= at) continue

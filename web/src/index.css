@@ -163,7 +163,9 @@
 
 /* Fingers need more room than a mouse; 16px text stops iOS zooming into a field. */
 @media (pointer: coarse) {
-  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="toggle-group-item"], [data-slot="input"], [data-slot="input-group"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], nav a) { min-height: 44px; }
+  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="toggle-group-item"], [data-slot="input"], [data-slot="input-group"], [data-slot="dropdown-menu-item"], [data-slot="select-item"], nav a, summary) { min-height: 44px; }
+  /* A switch keeps its looks. Only the part that answers to a finger grows, 18 px to 44. */
+  [data-slot="switch"]::after { inset-block: -14px; }
   [data-slot="button"][data-size^="icon"] { min-width: 44px; }
   input { font-size: 16px !important; }
   /* An iPhone sizes its own time field wider than the space it is given. */

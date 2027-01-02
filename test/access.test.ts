@@ -12,18 +12,20 @@ const { session, phoneMacs } = await import('../server/session.ts')
 const TV = '00:00:5E:00:53:01', KID = '00:00:5E:00:53:02', PS = '00:00:5E:00:53:03'
 const wire: { blocked: Map<string, boolean>; limits: Map<string, { downMbps?: number; upMbps?: number }> } = { blocked: new Map(), limits: new Map() }
 const seed = (mac: string, extra = {}) => ({ mac, ip: '', hostname: '', name: mac.slice(-2), band: '5', online: true, blocked: false, isSelf: false, randomMac: false, isNew: false, pausedUntil: null, blockedBy: [], group: null, allowance: null, firstSeen: 1, lastSeen: 1, ...extra })
+// The same from the router itself: Bawaba reads it again in the background, also in the middle of a test.
+const home = () => [seed(TV), seed(KID, { limitDownMbps: 3 }), seed(PS)]
 
 beforeEach(() => {
   for (const t of ['blocks', 'schedules', 'allowances', 'passes', 'usage', 'devices', 'settings']) db.exec(`DELETE FROM ${t}`)
   wire.blocked.clear(); wire.limits.clear(); phoneMacs.clear()
   setting.set('notifications', false)
   session.driver = {
-    family: 'fake', login: async () => {}, logout: async () => {}, info: async () => ({}) as never, devices: async () => [],
+    family: 'fake', login: async () => {}, logout: async () => {}, info: async () => ({}) as never, devices: async () => home(),
     setBlocked: async (m: string, on: boolean) => { wire.blocked.set(m, on) },
     setLimit: async (m: string, l: object) => { wire.limits.set(m, l) },
   } as never
   session.router = { id: 'r', host: '192.168.1.1', family: 'fake', model: 'Fake', name: null, pin: null, username: null, last_used: 0 }
-  session.snapshot = { at: Date.now(), devices: [seed(TV), seed(KID, { limitDownMbps: 3 }), seed(PS)] } as never
+  session.snapshot = { at: Date.now(), devices: home() } as never
 })
 const reasons = (mac: string) => access.blocksFor('r').filter((b) => b.mac === mac).map((b) => b.reason).sort()
 const at = (h: number, m = 0) => new Date(2026, 1, 3, h, m) // a Tuesday

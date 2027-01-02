@@ -8,14 +8,15 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { remedy, type ApiError } from '@/lib/api'
 import { useI18n, type I18n } from '@/lib/i18n'
+import { inArabic } from '@/lib/said'
 import type { Params } from '@/lib/say'
 import { AWAY } from '@/lib/pwa'
 
-export const errorText = (e: unknown, { t, has }: Pick<I18n, 't' | 'has'>) => {
+export const errorText = (e: unknown, { t, has, lang }: Pick<I18n, 't' | 'has' | 'lang'>) => {
   const { code, message, detail } = e as ApiError
   if (code === 'app_down') return t(AWAY ? 'app.unreachable' : 'app.offline')
   const why = `error.${code}.${detail?.why}`, key = `error.${code}`
-  return has(why) ? t(why, detail as Params) : has(key) ? t(key, detail as Params) : message
+  return has(why) ? t(why, detail as Params) : has(key) ? t(key, detail as Params) : lang === 'ar' ? inArabic(code, message) : message
 }
 
 const LOST = { session_busy: 'home.router_busy', unsure: 'connect.unsure', bad_credentials: 'home.router_signin', expired: 'home.router_signin', locked: 'home.router_signin' } as const
