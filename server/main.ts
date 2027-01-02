@@ -13,7 +13,7 @@ import { CA_FILE, COOKIE, move, newMove, pair, phoneHosts, startPhone, tailName,
 import { session, subscribe } from './session.ts'
 
 const PORT = Number(process.env.PORT ?? 4455)
-const DIST = join(import.meta.dirname, '../dist')
+const DIST = process.env.BAWABA_DIST ?? join(import.meta.dirname, '../dist')
 const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, ...(process.env.BAWABA_DEV ? ['localhost:5173'] : [])])
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json' }
 
@@ -53,7 +53,11 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 
 function serveFile(res: ServerResponse, urlPath: string) {
   let file = join(DIST, normalize(decodeURIComponent(urlPath)))
-  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html')
+  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) {
+    // A page from before an update asks for a script that is gone. The app's page is not that script, and phones would keep it as one.
+    if (urlPath.includes('/assets/')) return send(res, 404, { error: { code: 'not_found', message: 'No such file.' } })
+    file = join(DIST, 'index.html')
+  }
   if (!existsSync(file)) return send(res, 503, { error: { code: 'unbuilt', message: 'Run `pnpm build` first.' } })
   res.writeHead(200, {
     'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
