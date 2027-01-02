@@ -27,7 +27,7 @@ export function FindingRow({ finding: f, compact }: { finding: Finding; compact?
   const { t } = useI18n()
   const { title, body } = useFindingText()(f.id, f.data)
   const Icon = ICON[f.level]
-  const apply = useAct(() => post<{ result: string }>('/assistant/apply', { key: f.key }), (_, r) => { void refresh('/assistant', 'call:'); return t(r.result === 'applied' ? 'as.done' : 'as.rolledback') })
+  const apply = useAct(() => post<{ result: string }>('/assistant/apply', { key: f.key }).finally(() => void refresh('/assistant', 'call:')), (_, r) => t(r.result === 'applied' ? 'as.done' : 'as.rolledback'))
   const dismiss = useAct(async () => { await post('/assistant/dismiss', { key: f.key }); await refresh('/assistant') })
   const page = PLACE[f.id]
   const offline = f.action?.impact === 'offline'

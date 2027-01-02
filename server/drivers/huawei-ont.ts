@@ -433,7 +433,7 @@ export class HuaweiOnt implements Driver {
       const mask = n(now.subnet), net = (ip: string) => (n(ip) & mask) >>> 0
       const [from, to, own] = [n(next.rangeStart), n(next.rangeEnd), n(now.routerIp)]
       if (net(next.rangeStart) !== net(now.routerIp) || net(next.rangeEnd) !== net(now.routerIp) || from > to || (own >= from && own <= to)) {
-        throw new RouterError('invalid', `The addresses must be in the router's network and leave out ${now.routerIp}.`)
+        throw new RouterError('invalid', `The addresses must be in the router's network and leave out ${now.routerIp}.`, { why: 'range', ip: now.routerIp })
       }
     }
     const fields: Record<string, string> = {

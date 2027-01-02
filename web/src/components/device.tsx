@@ -1,7 +1,7 @@
 import { Camera, ChevronDown, Gamepad2, Laptop, MonitorSmartphone, Printer, Smartphone, Speaker, Tablet, Tv, type LucideIcon } from 'lucide-react'
 import { Fragment, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { cn } from 'cn'
-import { Facts, SignalBars, useAct } from './bits.tsx'
+import { Facts, Failure, SignalBars, useAct } from './bits.tsx'
 import { NeedsPassword } from './routers.tsx'
 import { HoursFields, toMin, useDay, type Hours } from '@/components/hours'
 import { Badge } from '@/components/ui/badge'
@@ -159,20 +159,21 @@ function DailyTime({ device: d }: { device: DeviceView }) {
 
 
 function Schedules({ mac }: { mac: string }) {
-  const { t, clock } = useI18n()
+  const { t, clock, list } = useI18n()
   const day = useDay()
-  const { data } = useGet<Schedule[]>('/schedules')
+  const { data, error, refetch } = useGet<Schedule[]>('/schedules')
   const [h, setH] = useState<Hours>({ from: '22:00', to: '07:00', days: '0123456' })
   const act = useAct(async ([path, body]: [string, unknown]) => { await post(path, body); await refresh('/schedules') })
   return (
     <section>
       <h3>{t('dev.schedule')}</h3>
       <p className="mt-0.5 text-sm text-muted-foreground">{t('dev.schedule.hint')}</p>
+      {error && !data && <div className="mt-3"><Failure error={error} retry={() => void refetch()} /></div>}
       <ul className="mt-2 divide-y">
         {data?.filter((s) => s.mac === mac).map((s) => (
           <li key={s.id} className="flex items-center gap-3 py-2.5">
             <Switch checked={!!s.enabled} aria-label={t('dev.schedule')} onCheckedChange={(on) => act.mutate(['/schedule/toggle', { id: s.id, on }])} />
-            <span className="min-w-0 flex-1"><span className="block font-medium">{clock(s.start)} – {clock(s.stop)}</span><span className="text-sm text-muted-foreground">{s.days.length === 7 ? '' : [...s.days].map((x) => day(Number(x))).join(', ')}</span></span>
+            <span className="min-w-0 flex-1"><span className="block font-medium">{clock(s.start)} – {clock(s.stop)}</span><span className="text-sm text-muted-foreground">{s.days.length === 7 ? '' : list([...s.days].map((x) => day(Number(x))))}</span></span>
             <Button variant="ghost" size="sm" onClick={() => act.mutate(['/schedule/delete', { id: s.id }])}>{t('remove')}</Button>
           </li>
         ))}

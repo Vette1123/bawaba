@@ -200,7 +200,7 @@ export const api: Record<string, Handler> = {
     return { near, own, best24: rateChannels(near, '2.4', own?.band === '2.4' ? own : undefined), best5: rateChannels(near, '5', own?.band === '5' ? own : undefined) }
   },
   'GET /speed': () => runs(session.router?.id ?? null, 'speed', 30).map((r) => r.data),
-  'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { saveRun(session.router?.id ?? null, 'speed', r, r.at); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.') }).finally(() => { speeding = null })),
+  'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { saveRun(session.router?.id ?? null, 'speed', r, r.at); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.', { why: 'speed' }) }).finally(() => { speeding = null })),
 }
 /** What the screens are told when something goes wrong. The full story of a bug stays in the log. */
 export function problem(e: unknown, route: string) {

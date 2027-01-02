@@ -141,13 +141,13 @@ function Air() {
 }
 
 function Walk() {
-  const { t, mbps } = useI18n()
+  const { t, has, list, mbps } = useI18n()
   const [on, setOn] = useState(false)
   const [range, setRange] = useState<{ min: number; max: number } | null>(null)
   const { data: s } = useGet<Signal | null>('/tools/signal', { enabled: on, every: on ? 1500 : undefined })
   useEffect(() => { if (on && s) setRange((r) => ({ min: Math.min(r?.min ?? 0, s.rssi), max: Math.max(r?.max ?? -120, s.rssi) })) }, [on, s])
   const pos = (rssi: number) => Math.max(0, Math.min(100, ((rssi + 90) / 60) * 100))
-  const level = s ? signalLevel(s.rssi) : null
+  const level = s ? signalLevel(s.rssi) : null, band = `dev.band.${s?.band}`
   const reading = useRef<HTMLDivElement>(null), shown = on && !!level && !!range
   useEffect(() => { if (shown) reading.current?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [shown])
   return (
@@ -155,7 +155,7 @@ function Walk() {
       {on && s === null && <p className="text-muted-foreground">{t(AWAY ? 'wifi.walk.none.phone' : 'wifi.walk.none')}</p>}
       {s && level && range && (
         <div ref={reading} className="flex flex-col gap-3" aria-live="polite">
-          <p className="flex flex-wrap items-baseline justify-between gap-x-6"><strong className={cn('text-xl', level === 'weak' ? 'text-warn' : 'text-good')}>{t(`wifi.q.${level}`)}</strong><span><span className="ltr">{s.rssi} dBm</span>, {s.quality}%, {s.band} GHz{s.linkMbps ? `, ${mbps(s.linkMbps * 1e6)}` : ''}</span></p>
+          <p className="flex flex-wrap items-baseline justify-between gap-x-6"><strong className={cn('text-xl', level === 'weak' ? 'text-warn' : 'text-good')}>{t(`wifi.q.${level}`)}</strong><span>{list([`${s.rssi} dBm`, `${s.quality}%`, ...(has(band) ? [t(band)] : []), ...(s.linkMbps ? [mbps(s.linkMbps * 1e6)] : [])])}</span></p>
           <div className="relative h-5 bg-secondary">
             <div className="absolute inset-y-0 bg-brass-soft" style={{ insetInlineStart: `${pos(range.min)}%`, width: `${pos(range.max) - pos(range.min)}%` }} />
             <div className={cn('h-full transition-[width] duration-250 ease-out', level === 'weak' ? 'bg-warn' : 'bg-good')} style={{ width: `${pos(s.rssi)}%` }} />
@@ -175,6 +175,7 @@ export function Wifi({ snapshot }: ViewProps) {
   return (
     <Page title={t('nav.wifi')}>
       <NeedsPassword what="wifi" />
+      {!snapshot && <Loading rows={6} />}
       {caps.includes('wifi') && (wifi.error ? <Failure error={wifi.error} retry={() => void wifi.refetch()} /> : wifi.data
         ? <div className="grid items-stretch gap-5 lg:grid-cols-2">{wifi.data.map((n) => <Network key={`${n.id}:${JSON.stringify(n)}`} network={n} canSet={caps.includes('setWifi')} />)}</div>
         : <Loading rows={6} />)}

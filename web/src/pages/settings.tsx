@@ -35,7 +35,7 @@ export function Policy() {
 }
 
 export function Settings({ state, snapshot }: ViewProps) {
-  const { t, lang, setLang } = useI18n()
+  const { t, lang, setLang, list } = useI18n()
   const { theme, setTheme } = useTheme()
   const s = state.settings
   // Android hides who is who, so a new device there shows only once the router tells.
@@ -46,7 +46,7 @@ export function Settings({ state, snapshot }: ViewProps) {
   const signOut = useAct(async () => {
     const left = (await post<{ left?: string[] }>('/disconnect'))?.left ?? []
     await refresh('/state')
-    const m = t('set.signout.left', { names: left.join(', ') })
+    const m = t('set.signout.left', { names: list(left) })
     if (left.length) toast.warning(m, { duration: m.length * 70 })
   })
   const cli = `${s.root}/server/cli.ts`

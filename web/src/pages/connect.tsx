@@ -97,7 +97,7 @@ export function Connect({ state: live }: { state: AppState }) {
   const trust = useAct(async () => { await post('/trust', { id: err?.detail?.id }); signIn.reset() })
   const why = err && (
     <>
-      {errorText(err, { t, has })} {err.detail?.attemptsLeft !== undefined && t('connect.tries', { n: err.detail.attemptsLeft as number })} {err.detail?.seconds !== undefined && t('connect.wait', { time: duration(err.detail.seconds as number) })}
+      {errorText(err, i)} {err.detail?.attemptsLeft !== undefined && t('connect.tries', { n: err.detail.attemptsLeft as number })} {err.detail?.seconds !== undefined && t('connect.wait', { time: duration(err.detail.seconds as number) })}
       {err.code === 'cert_changed' && !!err.detail?.id && <Button type="button" variant="outline" size="sm" className="mt-2 flex" onClick={() => trust.mutate()}>{t('connect.trust')}</Button>}
     </>
   )

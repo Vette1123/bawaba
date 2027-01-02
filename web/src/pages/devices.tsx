@@ -23,7 +23,7 @@ const SORTS = {
 }
 
 export function Devices({ snapshot }: ViewProps) {
-  const { t, num, duration, ago } = useI18n()
+  const { t, num, duration, ago, list } = useI18n()
   const nameOf = useNameOf()
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState<keyof typeof FILTERS>('online')
@@ -96,7 +96,7 @@ export function Devices({ snapshot }: ViewProps) {
       )}
       {fresh.length > 0 && (
         <Notice action={<Button variant="outline" size="sm" disabled={seen.isPending} onClick={() => seen.mutate(undefined)}>{t('dev.new.ok')}</Button>}>
-          {t('dev.new.banner', { n: fresh.length, names: fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d)).join(', ') })}
+          {t('dev.new.banner', { n: fresh.length, names: list(fresh.slice(0, 3).map((d) => d.name || d.ip || nameOf(d))) })}
         </Notice>
       )}
 

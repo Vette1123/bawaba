@@ -1,5 +1,5 @@
 import { LoaderCircle } from 'lucide-react'
-import { Loading, Page, Section, useAct } from '@/components/bits'
+import { Failure, Loading, Page, Section, useAct } from '@/components/bits'
 import { FindingRow, useFindingText } from '@/components/finding'
 import type { ViewProps } from '@/components/shell'
 import { Button } from '@/components/ui/button'
@@ -49,7 +49,7 @@ export function useCheckup() {
 export function Assistant({ state, snapshot }: ViewProps) {
   const { t, ago, clock } = useI18n()
   const text = useFindingText()
-  const { data, isPending } = useGet<AssistantState>('/assistant')
+  const { data, error, isPending, refetch } = useGet<AssistantState>('/assistant')
   const checkup = useCheckup()
   const undo = useAct(async (id: number) => { await post('/assistant/undo', { id }); await refresh('/assistant', 'call:') }, t('as.result.undone'))
   const auto = data?.autopilot ?? state.settings.autopilot
@@ -62,21 +62,22 @@ export function Assistant({ state, snapshot }: ViewProps) {
   return (
     <Page
       title={report ? t('as.score', { n: report.score }) : t('nav.assistant')}
-      intro={report ? t('as.checked', { time: ago(report.at) }) : !isPending && t('home.assistant.never')}
+      intro={report ? t('as.checked', { time: ago(report.at) }) : data && t('home.assistant.never')}
       actions={checkup.button}
     >
       {checkup.running && checkup.progress}
       {isPending && <Loading rows={5} />}
       <div className="grid grid-cols-1 gap-x-14 gap-y-10 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-10">
+          {error && !data && <Failure error={error} retry={() => void refetch()} />}
           {report && (
             <Section title={t('as.todo')}>
               {todo.length ? <ul className="divide-y border-y">{todo.map((f) => <FindingRow key={f.key} finding={f} />)}</ul> : <p className="border-y py-4">{t('home.assistant.clear')}</p>}
             </Section>
           )}
           {good.length > 0 && <Section title={t('as.good')}><ul className="divide-y border-y">{good.map((f) => <FindingRow key={f.key} finding={f} />)}</ul></Section>}
-          <Section title={t('as.history')}>
-            {data?.history.length ? (
+          {data && <Section title={t('as.history')}>
+            {data.history.length ? (
               <ul className="divide-y border-y">
                 {data.history.map((h) => (
                   <li key={h.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
@@ -89,7 +90,7 @@ export function Assistant({ state, snapshot }: ViewProps) {
                 ))}
               </ul>
             ) : <p className="border-y py-4 text-muted-foreground">{t('as.history.empty')}</p>}
-          </Section>
+          </Section>}
         </div>
 
         {can && <Section

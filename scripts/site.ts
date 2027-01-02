@@ -328,7 +328,8 @@ const missing = (b: Build) => shell('en', '<title>Page not found | Bawaba</title
 <div class="bar"><a href="/">${b.mark}<span>Bawaba</span></a><a href="/ar/" lang="ar" hreflang="ar">العربية</a></div>
 <div class="hero"><h1>There is no page here</h1>
 <p class="lead">The address may be old or mistyped.</p>
-<div class="go"><a href="/">Go to Bawaba</a><a href="/demo/">Try the demo</a></div></div>
+<p class="lead" lang="ar" dir="rtl">مفيش صفحة هنا. العنوان ممكن يكون قديم أو مكتوب غلط.</p>
+<div class="go"><a href="/">Go to Bawaba</a><a href="/ar/" lang="ar" hreflang="ar">افتح بوابة بالعربي</a><a href="/demo/">Try the demo</a></div></div>
 </div></header><div class="inlay"></div>`, b)
 
 const changed = (...files: string[]) => execFileSync('git', ['log', '-1', '--format=%cI', '--', ...files], { encoding: 'utf8' }).trim()
