@@ -1,4 +1,4 @@
-import { db, logEvent, setting } from './db.ts'
+import { atomic, db, logEvent, setting } from './db.ts'
 import { macLabel, normMac, RouterError } from './drivers/types.ts'
 import { notify } from './notify.ts'
 import { later } from './os.ts'
@@ -41,12 +41,10 @@ export function windowEnd(s: Pick<Schedule, 'start' | 'stop'>, at: Date): number
   return new Date(at.getFullYear(), at.getMonth(), at.getDate() + (s.start >= s.stop && m >= s.start ? 1 : 0), 0, s.stop).getTime()
 }
 
-const save = (router: string, mac: string, rows: Block[]) => {
-  db.exec('BEGIN')
+const save = (router: string, mac: string, rows: Block[]) => atomic(() => {
   db.prepare('DELETE FROM blocks WHERE router = ? AND mac = ?').run(router, mac)
   for (const b of rows) db.prepare('INSERT INTO blocks VALUES (?, ?, ?, ?)').run(router, mac, b.reason, b.until)
-  db.exec('COMMIT')
-}
+})
 
 /** Changes the router never confirmed, and when. A good reading that started later says whether they took. */
 const unsure = new Map<string, number>()

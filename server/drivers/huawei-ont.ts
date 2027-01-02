@@ -289,8 +289,10 @@ export class HuaweiOnt implements Driver {
   async wan(): Promise<WanStatus> {
     const t = await this.page(PAGE.wan)
     let rx = 0, tx = 0
-    for (const a of objects(t, 'WANStats')) { tx += num(a[2]) ?? 0; rx += num(a[6]) ?? 0 }
-    return { connected: rx > 0, rxBytes: rx, txBytes: tx }
+    const all = objects(t, 'WANStats')
+    for (const a of all) { tx += num(a[2]) ?? 0; rx += num(a[6]) ?? 0 }
+    // A page without counters is no reading. As zero, the next good one would count as an hour's traffic.
+    return { connected: rx > 0, ...(all.length ? { rxBytes: rx, txBytes: tx } : {}) }
   }
 
   // ---- Wi-Fi

@@ -698,6 +698,7 @@ export const dict = {
   'as.by.user': ['by you', 'بواسطتك'],
   'as.result.applied': ['Applied', 'اتنفّذ'],
   'as.result.rolled_back': ['Made things worse, undone', 'زوّد المشكلة، ورجع'],
+  'as.result.stuck': ['Made things worse, not undone yet', 'زوّد المشكلة، ولسه ما رجعش'],
   'as.result.undone': ['Undone', 'اترجع'],
   'as.done': ['Done, and it measures well.', 'تمام، والقياس كويس.'],
   'as.rolledback': ['That made things worse, so it was undone.', 'خلّى الوضع أسوأ، فاترجع.'],

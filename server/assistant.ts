@@ -9,9 +9,6 @@ import { benchmark, dnsWorks, isIntercepted, type DnsResult } from './tools/dns.
 import { behindCgnat, findMtu, ping, publicIp, quickCheck, wifiScan, wifiSignal } from './tools/net.ts'
 import type { SpeedResult } from './tools/speed.ts'
 
-db.exec(`CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY, router TEXT NOT NULL, at INTEGER NOT NULL, finding TEXT NOT NULL, by TEXT NOT NULL,
-  data TEXT NOT NULL, undo TEXT, result TEXT NOT NULL)`)
-
 export const autopilot = (): Autopilot => ({ on: false, dns: true, wifi: true, security: true, restart: false, quietStart: 3, quietEnd: 6, ...setting.get<Partial<Autopilot>>('autopilot', {}) })
 /** Bawaba 1.0 asked for a single goal; that choice still counts. */
 const OLD_GOAL: Record<string, DnsFilter[]> = { secure: ['malware'], family: ['adult'], adblock: ['ads'] }
@@ -138,11 +135,17 @@ export async function apply(key: string, by: By) {
   const undo = await undoFor(a)
   let result: 'applied' | 'rolled_back' = 'applied'
   await call(a.method, a.args, by)
-  if (!(await settle(a)) || !(await healthy(a))) {
-    if (undo) { await call(undo.method, undo.args, by); result = 'rolled_back' }
+  // Written down before the check: a change that puts the router out of reach must still be there to undo later.
+  const { lastInsertRowid: row } = db.prepare("INSERT INTO actions (router, at, finding, by, data, undo, result) VALUES (?, ?, ?, ?, ?, ?, 'applied')")
+    .run(router.id, Date.now(), f.id, by, JSON.stringify(f.data), undo && JSON.stringify(undo))
+  const good = (await settle(a)) && (await healthy(a))
+  if (!good && undo) {
+    // `stuck` until the undo is through, so the autopilot does not try the same thing again and the owner can undo it.
+    db.prepare("UPDATE actions SET result = 'stuck' WHERE id = ?").run(row)
+    await call(undo.method, undo.args, by)
+    result = 'rolled_back'
+    db.prepare("UPDATE actions SET undo = NULL, result = 'rolled_back' WHERE id = ?").run(row)
   }
-  db.prepare('INSERT INTO actions (router, at, finding, by, data, undo, result) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(router.id, Date.now(), f.id, by, JSON.stringify(f.data), undo && result === 'applied' ? JSON.stringify(undo) : null, result)
   settled(router.id, key)
   if (by === 'assistant') notify(result === 'applied' ? 'improved' : 'undone', {}, 'assistant')
   return { result }

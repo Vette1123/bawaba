@@ -146,7 +146,11 @@ function attempt(o: Sent, known?: Buffer, onSent?: () => void): Promise<Got> {
     } else {
       req.end(o.body)
     }
-    req.setTimeout(o.timeoutMs, () => req.destroy(new RouterError('unreachable', `The router at ${o.host} did not answer in time.`)))
+    const late = () => req.destroy(new RouterError('unreachable', `The router at ${o.host} did not answer in time.`))
+    req.setTimeout(o.timeoutMs, late)
+    // That one starts over with every byte. Everything else waits for this answer, so one that trickles in has an end as well.
+    const cap = setTimeout(late, Math.max(60_000, o.timeoutMs))
+    req.on('close', () => clearTimeout(cap))
     req.on('error', (e: NodeJS.ErrnoException) =>
       reject(e instanceof RouterError ? e : new RouterError('unreachable', `Can't reach the router at ${o.host}.`, { cause: e.code ?? e.message })))
   })

@@ -112,10 +112,12 @@ async function respond(lan: boolean, req: IncomingMessage, res: ServerResponse) 
   if (!away && route !== 'GET /stream' && route !== 'GET /state') appLock.touch()
   if (url.pathname === '/api/stream') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
-    const write = (type: string, data: unknown) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
+    // Locking closes what is already open too. The page asks why, and shows the lock.
+    const shut = () => !away && appLock.locked && !!res.end()
+    const write = (type: string, data: unknown) => { if (!shut()) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`) }
     if (session.snapshot) write('snapshot', session.snapshot)
     const off = subscribe(write)
-    const beat = setInterval(() => res.write(': hi\n\n'), 25_000)
+    const beat = setInterval(() => { if (!shut()) res.write(': hi\n\n') }, 25_000)
     const untrack = who.phone ? track(who.phone, () => res.end()) : () => {}
     res.on('close', () => { off(); untrack(); clearInterval(beat) })
     return
@@ -142,12 +144,14 @@ if (import.meta.main) {
   })
   server.listen(PORT, '127.0.0.1', () => console.log(`Bawaba → http://localhost:${PORT}`))
   startNative(PORT + 1, `http://localhost:${PORT}`)
-  startPhone(answer(true))
+  try { startPhone(answer(true)) } catch (e) { console.error('phone access:', (e as Error).message) }
   // Also lifts a pause that ran out while Bawaba was closed, so a router that is not there yet is tried again.
   void auto.tick()
   setInterval(() => void auto.tick(), 15_000).unref()
   // Nobody would end a pause or a priority after this, so they end now. Blocks and bedtimes stay as they are.
-  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => {
+  // SIGHUP is the Terminal window being closed. Nothing can be printed there any more, and that must not cut this short.
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {})
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, () => {
     const { driver } = session
     leave(() => session.disconnect(), timed, 5_000).finally(() => process.exit(0))
     // Signing out always gets its turn: a session left open keeps everyone out of the router page, and Bawaba too.

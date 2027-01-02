@@ -155,13 +155,15 @@ export function startPhone(handler?: RequestListener) {
 }
 export function setPhone(on: boolean) {
   setting.set('phone', on)
-  if (on) return startPhone()
+  // Without a certificate there is no port, and leaving the switch on would say there is.
+  if (on) try { return startPhone() } catch (e) { setting.set('phone', false); throw e }
   server?.close(); server?.closeAllConnections(); server = null; tailName = null; pairing = null
 }
 /** The router may hand this Mac a new address. */
 setInterval(() => {
   const ip = server && lanIp()
-  if (server && ip && ip !== servedIp) { servedIp = ip; server.setSecureContext(certificate(ip)) }
+  if (!server || !ip || ip === servedIp) return
+  try { server.setSecureContext(certificate(ip)); servedIp = ip } catch (e) { console.error('phone access:', (e as Error).message) }
 }, 60_000).unref()
 
 export const phoneState = () => ({

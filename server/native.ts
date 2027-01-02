@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import http from 'node:http'
+import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
+import { pipeline } from 'node:stream'
 import type { TLSSocket } from 'node:tls'
 import { appLock } from './applock.ts'
 import { session } from './session.ts'
@@ -8,6 +9,17 @@ import { session } from './session.ts'
 /** Unguessable per run; the embedded router page needs it, so other sites cannot reach that port. */
 export const nativeKey = randomBytes(24).toString('hex')
 const sameKey = (a: string) => a.length === nativeKey.length && timingSafeEqual(Buffer.from(a), Buffer.from(nativeKey))
+
+/** Passes the router's answer on. A header Node would refuse to send is dropped, and a page that stops halfway ends here too. */
+export function relay(r: IncomingMessage, res: ServerResponse, appOrigin: string) {
+  const h = { ...r.headers }
+  for (const k of ['x-frame-options', 'content-security-policy', 'set-cookie', 'strict-transport-security']) delete h[k]
+  for (const [k, v] of Object.entries(h)) try { http.validateHeaderName(k); http.validateHeaderValue(k, String(v)) } catch { delete h[k] }
+  h['content-security-policy'] = `frame-ancestors 'self' ${appOrigin}`
+  if (h.location) h.location = String(h.location).replace(/^https?:\/\/[^/]+/, '')
+  res.writeHead(r.statusCode && r.statusCode >= 200 ? r.statusCode : 502, h)
+  pipeline(r, res, () => {})
+}
 
 /**
  * The router's own pages, already signed in, on a second port so its scripts never share an origin with Bawaba.
@@ -40,14 +52,7 @@ export function startNative(port: number, appOrigin: string) {
     const up = (target.secure ? https : http).request({
       host: target.host, port: target.secure ? 443 : 80, path: req.url, method: req.method, headers, agent: false, insecureHTTPParser: true,
       ...(target.secure ? { rejectUnauthorized: false, minVersion: 'TLSv1' as const, ciphers: 'DEFAULT@SECLEVEL=0' } : {}),
-    }, (r) => {
-      const h = { ...r.headers }
-      for (const k of ['x-frame-options', 'content-security-policy', 'set-cookie', 'strict-transport-security']) delete h[k]
-      h['content-security-policy'] = `frame-ancestors 'self' ${appOrigin}`
-      if (h.location) h.location = String(h.location).replace(/^https?:\/\/[^/]+/, '')
-      res.writeHead(r.statusCode ?? 502, h)
-      r.pipe(res)
-    })
+    }, (r) => relay(r, res, appOrigin))
     up.on('error', () => (res.headersSent ? res.destroy() : deny(502, 'The router did not answer.')))
     // Same certificate pin as the API client: nothing (session cookie included) is sent until it matches.
     if (!target.secure) return void req.pipe(up)

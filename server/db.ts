@@ -23,7 +23,18 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS health (at INTEGER PRIMARY KEY, gw REAL, net REAL, loss REAL NOT NULL);
+  CREATE TABLE IF NOT EXISTS actions (id INTEGER PRIMARY KEY, router TEXT NOT NULL, at INTEGER NOT NULL, finding TEXT NOT NULL, by TEXT NOT NULL,
+    data TEXT NOT NULL, undo TEXT, result TEXT NOT NULL);
 `)
+
+/** All of it or none. Without the ROLLBACK, one failed write leaves every later one waiting for a COMMIT that never comes. */
+export function atomic(f: () => void) {
+  db.exec('BEGIN')
+  try { f(); db.exec('COMMIT') } catch (e) {
+    try { db.exec('ROLLBACK') } catch { /* SQLite already did, as it does when the disk is full */ }
+    throw e
+  }
+}
 
 /** Adds a column that came later. `fill` runs once, on the rows written before it. */
 function column(table: string, name: string, fill = '') {

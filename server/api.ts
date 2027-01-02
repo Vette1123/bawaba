@@ -2,7 +2,7 @@ import { autopilot, apply, benchmarkDns, checkup, dismiss, dnsFilters, history, 
 import { block, cutEveryone, extraTime, kick, leave, letIn, nameOf, pause, protect, schedules, setAllowance, setDoor, setPriority } from './access.ts'
 import { appLock } from './applock.ts'
 import { bad, bool, call, int, privateIp, str, text, validIps, type Args } from './calls.ts'
-import { db, logEvent, saveRun, setting } from './db.ts'
+import { db, logEvent, runs, saveRun, setting } from './db.ts'
 import { families, identify } from './drivers/registry.ts'
 import { normMac, RouterError } from './drivers/types.ts'
 import { healthHistory } from './health.ts'
@@ -199,7 +199,7 @@ export const api: Record<string, Handler> = {
     const [near, own] = [await wifiScan(), await wifiSignal()]
     return { near, own, best24: rateChannels(near, '2.4', own?.band === '2.4' ? own : undefined), best5: rateChannels(near, '5', own?.band === '5' ? own : undefined) }
   },
-  'GET /speed': () => (db.prepare("SELECT data FROM runs WHERE kind = 'speed' ORDER BY id DESC LIMIT 30").all() as { data: string }[]).map((r) => JSON.parse(r.data)),
+  'GET /speed': () => runs(session.router?.id ?? null, 'speed', 30).map((r) => r.data),
   'POST /speed': () => (speeding ??= speedTest((p) => emit('speed', p)).then((r) => { saveRun(session.router?.id ?? null, 'speed', r, r.at); return r }, () => { throw new RouterError('unreachable', 'The speed test server did not answer. Check the connection and try again.') }).finally(() => { speeding = null })),
 }
 /** What the screens are told when something goes wrong. The full story of a bug stays in the log. */
